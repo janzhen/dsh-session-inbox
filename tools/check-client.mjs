@@ -665,6 +665,39 @@ root.flush();
 tree = root.render();
 eq(markOf('a'), ['warning', 'dot'], 'a session waiting on you wears the platform attention state');
 
+// The same four rows in a composition whose artwork module lacks `StateDot`. Three
+// of them are the same dot in the same colour; the running one has to stay a
+// spinner, because motion is most of what separates it from the deferral's ring.
+const bareDockPlugin = loadPlugin({ bareArtwork: true });
+const bareDockBooth = booth(bareDockPlugin, 'row marks, artwork missing');
+const bareLive = {
+  sessions: snapshot([session('a'), session('b'), session('c'), session('d')]),
+  status: statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true }, c: { running: true } }),
+};
+bareDockBooth.queue.mark('d');
+const bareTree = pressFab(dockRoot(bareDockBooth.dock, bareDockBooth.queue, bareLive));
+const bareSlotOf = (id) => {
+  const row = rowElement(bareTree, id);
+  return drawDeep(createRoot(row.type, row.props).render().props.children[0], 1);
+};
+const bareMarkOf = (id) => drawDeep(bareSlotOf(id).props.children[0], 3);
+
+eq(bareMarkOf('a').props.className, 'dshSessionInbox_mark dshSessionInbox_markWait', 'without the primitive a waiting row keeps the shipped attention colour');
+eq(bareMarkOf('b').props.className, 'dshSessionInbox_mark dshSessionInbox_markUnread', 'without the primitive a finished row keeps the shipped done colour');
+eq(bareMarkOf('d').props.className, 'dshSessionInbox_mark dshSessionInbox_markLater', 'without the primitive a deferral keeps the shipped hollow step');
+const bareSpinner = bareMarkOf('c');
+eq(bareSpinner.type, 'svg', 'without the primitive a running row still draws a spinner rather than a second grey dot');
+eq([bareSpinner.props.width, bareSpinner.props.viewBox], [14, '0 0 24 24'], 'the fallback spinner repeats the shipped 14px edge and 24-unit box');
+eq(bareSpinner.props.children[0].props.children.map((ring) => [ring.props.r, ring.props.className]), [
+  ['9.5', 'dshSessionInbox_spinnerTrack'],
+  ['9.5', 'dshSessionInbox_spinnerArc'],
+], 'the fallback spinner repeats the shipped ring geometry, the arc over the track');
+const bareSheet = () => bareDockPlugin.document.head.children[0].textContent;
+ok(bareSheet().includes('@keyframes dshSessionInboxSpin'), 'the fallback brings the rotation the primitive would have supplied');
+ok(bareSheet().includes('@keyframes dshSessionInboxDash'), 'the fallback brings the arc cycle too, so the pair reads as one drawing');
+ok(bareSheet().includes('prefers-reduced-motion'), 'the fallback spinner stops for a reader who asked for less motion');
+eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback spinner sits in the same slot, so the title column still holds');
+
 // ---------------------------------------------------------------------------
 // 4. Pruning follows the catalog's readiness.
 // ---------------------------------------------------------------------------

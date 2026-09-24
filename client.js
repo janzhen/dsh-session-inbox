@@ -105,8 +105,24 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .dshSessionInbox_markWait { background: var(--dsw-alias-state-warn-primary); }
 .dshSessionInbox_markUnread { background: var(--dsw-alias-state-success-primary); }
-.dshSessionInbox_markRun { background: var(--dsw-alias-label-tertiary); }
 .dshSessionInbox_markLater { background: transparent; border: 1.5px solid var(--dsw-alias-label-tertiary); }
+/* The catch-all for a row state this build does not know, which no group produces
+   today: a neutral disc is the honest thing to draw when nothing else fits. */
+.dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }
+/* The running mark's own spinner, for a composition whose artwork module lacks
+   StateDot. It repeats that primitive's ongoing drawing — the same 24-unit
+   geometry, 1.5s period and dash cycle — because a solid dot here would read as
+   "deferred", not "in flight". The reduced-motion stop is the primitive's too. */
+.dshSessionInbox_spinner { flex: none; color: var(--dsw-alias-label-tertiary); }
+.dshSessionInbox_spinnerMotion { transform-origin: center; animation: dshSessionInboxSpin 1.5s linear infinite; }
+.dshSessionInbox_spinnerTrack { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: 0.25; }
+.dshSessionInbox_spinnerArc { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 12 150; animation: dshSessionInboxDash 1.5s ease-in-out infinite; }
+@keyframes dshSessionInboxSpin { to { transform: rotate(360deg); } }
+@keyframes dshSessionInboxDash { 0% { stroke-dasharray: 12 150; stroke-dashoffset: 0; } 50% { stroke-dasharray: 24 150; stroke-dashoffset: -6; } 100% { stroke-dasharray: 12 150; stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .dshSessionInbox_spinnerMotion { animation: none; }
+  .dshSessionInbox_spinnerArc { animation: none; stroke-dasharray: 18 150; stroke-dashoffset: -3; }
+}
 /* The platform's ongoing state is its only non-dot: it draws a 14px ring where the
    solid states draw a 10px dot. The slot carries that difference, not the artwork,
    so a running row cannot start its title 4px right of every other row's. */
@@ -734,9 +750,10 @@ window.__ModuleLoader__.load({
          * `StateDot` carries the same meanings the Session list uses — amber while
          * something waits on the user, a spinner while a turn runs, green when a
          * turn finished unread. A deferral is neither finished nor in flight, so it
-         * wears the primitive's hollow pending step. The class-based dot below is
-         * only for a composition whose artwork module lacks the primitive; it keeps
-         * the same colours and shape, minus the motion.
+         * wears the primitive's hollow pending step. Everything below is only for a
+         * composition whose artwork module lacks the primitive, and it repeats the
+         * shipped drawing rather than inventing a second look: the same colours and
+         * shapes, and `SpinnerGlyph` keeps the motion too.
          */
         const ROW_MARK = {
           wait: { state: 'warning', appearance: 'dot' },
@@ -745,16 +762,41 @@ window.__ModuleLoader__.load({
           later: { state: 'idle', appearance: 'step' },
         };
 
+        /**
+         * The running mark's own spinner. The primitive's ongoing state is the one
+         * mark that is not a dot, and motion is most of what says so: a solid disc in
+         * its place would read as "deferred", which the row already has a mark for.
+         * So this repeats the shipped drawing — the same 24-unit ring, 2-unit stroke
+         * and 1.5s period, at the same 14px edge — the way `ClockGlyph` repeats the
+         * shipped clock.
+         */
+        function SpinnerGlyph(props) {
+          const size = typeof props.size === 'number' ? props.size : 14;
+          return React.createElement('svg', {
+            className: 'dshSessionInbox_spinner',
+            width: size,
+            height: size,
+            viewBox: '0 0 24 24',
+            'aria-hidden': 'true',
+            focusable: 'false',
+          }, React.createElement('g', { className: 'dshSessionInbox_spinnerMotion' }, [
+            React.createElement('circle', { key: 'track', className: 'dshSessionInbox_spinnerTrack', cx: '12', cy: '12', r: '9.5' }),
+            React.createElement('circle', { key: 'arc', className: 'dshSessionInbox_spinnerArc', cx: '12', cy: '12', r: '9.5' }),
+          ]));
+        }
+
         function RowMark(props) {
           const mark = ROW_MARK[props.state];
           const ShippedStateDot = primitive('StateDot');
           let glyph;
           if (ShippedStateDot !== undefined && mark !== undefined) {
             glyph = React.createElement(ShippedStateDot, { state: mark.state, appearance: mark.appearance });
+          } else if (props.state === 'run') {
+            glyph = React.createElement(SpinnerGlyph, { size: 14 });
           } else {
             const fallback = props.state === 'wait' ? 'dshSessionInbox_markWait'
               : props.state === 'unread' ? 'dshSessionInbox_markUnread'
-                : props.state === 'later' ? 'dshSessionInbox_markLater' : 'dshSessionInbox_markRun';
+                : props.state === 'later' ? 'dshSessionInbox_markLater' : 'dshSessionInbox_markOther';
             glyph = React.createElement('span', { className: 'dshSessionInbox_mark ' + fallback, 'aria-hidden': 'true' });
           }
           // The slot is what the row's flex line measures: the spinner's 14px and the
