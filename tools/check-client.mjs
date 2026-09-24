@@ -664,7 +664,10 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'border: 1.5px solid var(--dsw-alias-la
 ok(ruleHas('.dshSessionInbox_dockDot', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), 'and the drawer dot wears the same ink');
 ok(ruleHas('.dshSessionInbox_dockCount', 'background-clip: padding-box'), "the number's fill stops short of its rim, so the rim is never tinted by it");
 ok(ruleHas('.dshSessionInbox_dockDot', 'background-clip: padding-box'), "and the drawer dot's fill stops short the same way");
-ok(ruleHas('.dshSessionInbox_dockDot', 'background-color: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
+// The dot's fill is the neutral ink rather than one of the state colours: a grey says
+// "kept" where amber and green say "waiting" and "finished". The rim is that same ink,
+// so the mark reads as one flat disc — a mid grey needs no edge to be seen.
+ok(ruleHas('.dshSessionInbox_dockDot', 'background-color: var(--dsw-alias-label-tertiary)'), 'the dot is filled with the neutral ink, not one of the state colours');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');

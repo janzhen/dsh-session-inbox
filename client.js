@@ -107,12 +107,12 @@ window.__ModuleLoader__.load({
    one. A number in the corner already says "open me", so the dot is drawn only when
    there is no number to draw.
 
-   Its colour is the base palette's cool grey, not one of the state colours the count
-   wears: the corner should be noticed without sounding an alarm, and this grey holds
-   the same value in both schemes, where it stays quiet on the light disc and clear on
-   the dark one. It is deliberately not the colour the panel marks a pinned row with —
-   that rule's job is to imitate the platform, this one's is to speak for the button. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 50%; corner-shape: round; background-clip: padding-box; background-color: var(--dsw-static-neutral-bluish-200); }
+   Its fill is the neutral ink, not one of the state colours the count wears: the corner
+   should be noticed without sounding an alarm, and a grey says "kept" where amber and
+   green say "waiting" and "finished". That ink is also the rim's, so the dot reads as
+   one flat disc — a mid grey needs no edge to be seen against the button, and the
+   border is kept for the box it shares with the count, not for a line it draws. */
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 50%; corner-shape: round; background-clip: padding-box; background-color: var(--dsw-alias-label-tertiary); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
