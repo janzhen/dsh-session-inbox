@@ -635,8 +635,8 @@ ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent'), 'and it st
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
   ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread'],
   'the count names a colour for the two types it can show, and no third');
-ok(ruleHas('.dshSessionInbox_dockCountWait', 'background: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour');
-ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbox-unread)'), 'the count takes the finished colour');
+ok(ruleHas('.dshSessionInbox_dockCountWait', 'background-color: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour, in the longhand that leaves its clip alone');
+ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background-color: var(--dshSessionInbox-unread)'), 'the count takes the finished colour the same way');
 // The fills the count can wear are the same hex in both schemes, so the ink is
 // frozen dark rather than taken from a token that flips with the theme and would
 // leave the digits at 2:1 in one of them.
@@ -656,7 +656,12 @@ ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a roun
 // round controls do; without this the dot is a squircle and the pill's ends square off.
 ok(ruleHas('.dshSessionInbox_dockCount', 'corner-shape: round'), 'the number opts out of the app-wide superellipse, so it stays the pill its radius declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer dot stays the circle its radius declares, for the same reason');
-ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
+// The rim is the theme's translucent ink, and a fill painted under it turns that ink
+// into "the same colour, a shade darker". Clipping the fill to the padding box is what
+// makes the rim land on the button, where it can actually be seen.
+ok(ruleHas('.dshSessionInbox_dockCount', 'background-clip: padding-box'), "the number's rim reads against the button, not against its own fill");
+ok(ruleHas('.dshSessionInbox_dockDot', 'background-clip: padding-box'), "and the drawer dot's rim reads the same way");
+ok(ruleHas('.dshSessionInbox_dockDot', 'background-color: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
