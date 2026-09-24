@@ -84,13 +84,15 @@ window.__ModuleLoader__.load({
    backlog at all, so neither is ever a number. */
 .dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
-/* The drawer's own mark, and the only thing the button says about a pin: one small
-   grey dot in the count's corner with no digits in it. It sits where the number
-   sits and never beside it, because the two never mean the same thing — a number
-   is a backlog, and pinning is precisely the act of deciding a Session is not one.
-   A number in the corner already says "open me", so the dot is drawn only when
+/* The drawer's own mark, and the only thing the button says about a pin: one grey
+   dot in the count's corner with no digits in it. It stands in the count's own box —
+   the same height, the same round shape, the same ring and the same corner — so the
+   button does not resize with what the corner happens to hold, and it sits where the
+   number sits and never beside it, because the two never mean the same thing: a
+   number is a backlog, and pinning is precisely the act of deciding a Session is not
+   one. A number in the corner already says "open me", so the dot is drawn only when
    there is no number to draw. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dshSessionInbox-pinned); }
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dshSessionInbox-pinned); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so

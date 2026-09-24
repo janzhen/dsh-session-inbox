@@ -603,6 +603,13 @@ const ruleHas = (selector, text) => {
   const rule = cssRule(selector);
   return rule !== undefined && rule.includes(text);
 };
+/** What one rule declares for a property, or undefined when it declares nothing. */
+const declared = (selector, property) => {
+  const rule = cssRule(selector);
+  if (rule === undefined) return undefined;
+  const found = rule.match(new RegExp('(?:^|[; ])' + property + ': ([^;]+);'));
+  return found === null ? undefined : found[1];
+};
 /** Everything the sheet declares for the count, whatever type it declares it for. */
 const countRules = () => sheet().split('\n').filter((line) => line.startsWith('.dshSessionInbox_dockCount'));
 /** The count's own type rules, one per type it can wear and no other. */
@@ -634,7 +641,11 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), '
 // The drawer's mark on the button: the number's corner holds either a figure or
 // this dot, never both, so the two can never be read as one statement.
 ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.dshSessionInbox_dockDot', 'top: -3px; right: -3px'), "the dot sits in the number's own corner, so the two can never stand side by side");
-ok(ruleHas('.dshSessionInbox_dockDot', 'width: 10px; height: 10px') && ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
+// One corner, one box: the mark that stands there borrows the count's height rather
+// than naming one of its own, so the button cannot resize with what it is holding.
+eq(declared('.dshSessionInbox_dockDot', 'height'), declared('.dshSessionInbox_dockCount', 'height'), "the dot stands in the count's own box, not a size of its own");
+ok(declared('.dshSessionInbox_dockDot', 'height') !== undefined, 'and that box is a size the stylesheet actually declares');
+ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
 ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dshSessionInbox-pinned)'), 'the dot wears the drawer colour the row marks use');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
