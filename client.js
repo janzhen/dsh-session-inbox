@@ -130,12 +130,14 @@ window.__ModuleLoader__.load({
    one. A number in the corner already says "open me", so the dot is drawn only when
    there is no number to draw.
 
-   Its fill is the neutral ink, not one of the state colours the count wears: the corner
+   Its fill is a grey rather than one of the state colours the count wears: the corner
    should be noticed without sounding an alarm, and a grey says "kept" where amber and
-   green say "waiting" and "finished". The fill is the whole mark: a mid grey stands off
-   the button by itself, and a rim drawn in the theme's translucent ink could only ever
-   whisper, because a mark is not a glass surface. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-label-tertiary); }
+   green say "waiting" and "finished". It is a static grey — one value in both schemes —
+   so the drawer's mark reads the same either way; the scheme's own tertiary would take
+   it to a mid grey on the light disc, which is more weight than a mark nobody is asking
+   about should carry. The fill is the whole mark: a rim drawn in the theme's translucent
+   ink could only ever whisper, because a mark is not a glass surface. */
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border-radius: 50%; corner-shape: round; background: var(--dsw-static-neutral-bluish-400); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so

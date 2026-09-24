@@ -705,7 +705,10 @@ ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer d
 // whole mark instead, and each stands off the button by itself.
 eq(declared('.dshSessionInbox_dockCount', 'border'), undefined, 'the number draws no rim');
 eq(declared('.dshSessionInbox_dockDot', 'border'), undefined, 'and the drawer dot draws none either');
-ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-alias-label-tertiary)'), 'the dot is filled with the neutral ink, not one of the state colours');
+// The drawer's fill is a static grey rather than a state colour or the scheme's own
+// tertiary: one value in both schemes, so the mark reads the same either way, and light
+// enough on the light disc that a mark nobody is asking about carries no weight.
+ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-static-neutral-bluish-400)'), 'the dot is a static grey, one value in both schemes, not a state colour');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
