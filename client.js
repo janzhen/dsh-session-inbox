@@ -59,12 +59,11 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 /* The one place a state's colour is named. The panel's row marks and the count
-   both read these, so one state cannot come out two colours in one panel. The ink
-   is frozen rather than taken from a theme token: the waiting and finished fills
-   are the same hex in both schemes and the drawer's is a mid grey in either, so a
-   token that flips with the scheme would leave the digits near 2:1 in one of them,
-   while this one clears 5:1 on all three. */
-.dshSessionInbox_dock { position: fixed; z-index: 40; --dshSessionInbox-wait: var(--dsw-alias-state-warn-primary); --dshSessionInbox-unread: var(--dsw-alias-state-success-primary); --dshSessionInbox-pinned: var(--dsw-alias-label-tertiary); --dshSessionInbox-ink: #0f1115; }
+   both read these, so one state cannot come out two colours in one panel. What the
+   number is written in is frozen rather than taken from a theme token: its two fills
+   are the same hex in both schemes, so a token that flipped with the scheme would
+   leave the digits near 2:1 in one of them, while this one clears 5:1 on both. */
+.dshSessionInbox_dock { position: fixed; z-index: 40; --dshSessionInbox-wait: var(--dsw-alias-state-warn-primary); --dshSessionInbox-unread: var(--dsw-alias-state-success-primary); --dshSessionInbox-ink: #0f1115; }
 .dshSessionInbox_backdrop { position: fixed; inset: 0; z-index: 1; background: transparent; }
 .dshSessionInbox_fab { position: relative; z-index: 3; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 100px; background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); --dsw-elevation-stroke-color: var(--dsw-alias-border-l3); box-shadow: var(--dsw-elevation-panel, 0 4px 16px rgba(0,0,0,.24)); cursor: grab; touch-action: none; }
 .dshSessionInbox_fab:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-2)); }
@@ -84,15 +83,21 @@ window.__ModuleLoader__.load({
    backlog at all, so neither is ever a number. */
 .dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
-/* The drawer's own mark, and the only thing the button says about a pin: one grey
-   dot in the count's corner with no digits in it. It stands in the count's own box —
-   the same height, the same round shape, the same ring and the same corner — so the
+/* The drawer's own mark, and the only thing the button says about a pin: one dot in
+   the count's corner with no digits in it. It stands in the count's own box — the
+   same height, the same round shape, the same ring and the same corner — so the
    button does not resize with what the corner happens to hold, and it sits where the
    number sits and never beside it, because the two never mean the same thing: a
    number is a backlog, and pinning is precisely the act of deciding a Session is not
    one. A number in the corner already says "open me", so the dot is drawn only when
-   there is no number to draw. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dshSessionInbox-pinned); }
+   there is no number to draw.
+
+   Its colour is the base palette's cool grey, not one of the state colours the count
+   wears: the corner should be noticed without sounding an alarm, and this grey holds
+   the same value in both schemes, where it stays quiet on the light disc and clear on
+   the dark one. It is deliberately not the colour the panel marks a pinned row with —
+   that rule's job is to imitate the platform, this one's is to speak for the button. */
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dsw-static-neutral-bluish-200); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
@@ -117,7 +122,10 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .dshSessionInbox_markWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_markUnread { background: var(--dshSessionInbox-unread); }
-.dshSessionInbox_markPinned { background: transparent; border: 1.5px solid var(--dshSessionInbox-pinned); }
+/* A pinned row's fallback ring imitates the platform's own hollow step, so it takes
+   the neutral that step is drawn in — not the cooler grey the button's drawer mark
+   uses, which is picked for weight on a 44px disc and would all but vanish here. */
+.dshSessionInbox_markPinned { background: transparent; border: 1.5px solid var(--dsw-alias-label-tertiary); }
 /* The catch-all for a row state this build does not know, which no group produces
    today: a neutral disc is the honest thing to draw when nothing else fits. */
 .dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }

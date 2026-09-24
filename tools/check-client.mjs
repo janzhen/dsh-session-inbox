@@ -617,15 +617,19 @@ const countVariants = () => countRules().filter((line) => /^\.dshSessionInbox_do
 // The count used to wear one red whatever it was counting. It now wears the type
 // it is counting, so no count rule names the error red any more.
 ok(countRules().length > 0 && countRules().every((line) => line.includes('--dsw-alias-state-error-primary') === false), 'no count rule wears the error red any more');
-// One mapping, four surfaces: the dock names each state's colour once, and the
-// panel's row marks, the count and the drawer's dot all read those names. A
-// second copy of the mapping is how those surfaces drift apart.
+// One mapping: the dock names each state's colour once, and the panel's row marks
+// and the count all read those names. A second copy of the mapping is how those
+// surfaces drift apart.
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-wait: var(--dsw-alias-state-warn-primary)'), 'the dock names the waiting colour');
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-unread: var(--dsw-alias-state-success-primary)'), 'the dock names the finished colour');
-ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-pinned: var(--dsw-alias-label-tertiary)'), 'the dock names the drawer colour');
 ok(ruleHas('.dshSessionInbox_markWait', 'background: var(--dshSessionInbox-wait)'), 'the row mark reads the same waiting colour');
 ok(ruleHas('.dshSessionInbox_markUnread', 'background: var(--dshSessionInbox-unread)'), 'the row mark reads the same finished colour');
-ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent') && ruleHas('.dshSessionInbox_markPinned', 'border: 1.5px solid var(--dshSessionInbox-pinned)'), 'the pinned row mark is the hollow step, and reads the same drawer colour');
+// The drawer is the one mark with two jobs, and they want different greys. The panel's
+// fallback ring imitates the platform's own hollow step, so it stays the neutral that
+// step is drawn in; the button's dot is picked for weight on a 44px disc and is the
+// base palette's cool grey, which is one value in both schemes.
+ok(ruleHas('.dshSessionInbox_markPinned', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), "the pinned row mark keeps the platform's own neutral, not the button's grey");
+ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent'), 'and it stays hollow, the way that step is drawn');
 // A turn in flight and a pinned drawer get no rule here at all: neither is a type
 // the count can wear, because neither is a backlog for the number to claim.
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
@@ -633,9 +637,9 @@ eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
   'the count names a colour for the two types it can show, and no third');
 ok(ruleHas('.dshSessionInbox_dockCountWait', 'background: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour');
 ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbox-unread)'), 'the count takes the finished colour');
-// The three fills are the same hex in both schemes, so the ink is frozen dark
-// rather than taken from a token that flips with the theme and would leave the
-// digits at 2:1 in one of them.
+// The fills the count can wear are the same hex in both schemes, so the ink is
+// frozen dark rather than taken from a token that flips with the theme and would
+// leave the digits at 2:1 in one of them.
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-ink: #0f1115'), 'the count ink is frozen, because its fills do not flip with the theme');
 ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), 'the count reads that one ink');
 // The drawer's mark on the button: the number's corner holds either a figure or
@@ -646,7 +650,7 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.
 eq(declared('.dshSessionInbox_dockDot', 'height'), declared('.dshSessionInbox_dockCount', 'height'), "the dot stands in the count's own box, not a size of its own");
 ok(declared('.dshSessionInbox_dockDot', 'height') !== undefined, 'and that box is a size the stylesheet actually declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
-ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dshSessionInbox-pinned)'), 'the dot wears the drawer colour the row marks use');
+ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
