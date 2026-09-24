@@ -111,25 +111,16 @@ window.__ModuleLoader__.load({
    @supports — which is the right language for its cards and rows and the wrong one
    for this corner: the number is a pill and the drawer's dot is a circle, and both
    say so with border-radius. They opt back out to round the way the app's own round
-   controls do, so the corner keeps the shape declared here.
-   The theme's own rim token is a translucent ink meant for glass surfaces, and a
-   mark is not one: a translucent border composites with the fill it surrounds (and,
-   clipped, with the disc behind it), so it can only ever whisper. These two take the
-   neutral ink instead — the same one the panel draws a pinned row's ring in — and the
-   fill is still clipped to the padding box so the rim is never tinted by what it
-   encloses. */
-.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 9px; corner-shape: round; background-clip: padding-box; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
+   controls do, so the corner keeps the shape declared here. */
+.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; corner-shape: round; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
 /* One rule per type the count can wear, each naming the colour the whole panel
    already gave that state. The class is this base name plus the row state with its
    first letter up — the very convention countClassOf builds, which is what keeps
    the script from needing a second list of states. Nothing else has a rule here: a
    turn in flight is reported without being counted, and the pinned drawer is not a
-   backlog at all, so neither is ever a number.
-   The fill is named with the longhand on purpose: the background shorthand resets
-   every background property it does not mention, background-clip among them, and
-   these rules come after the one that clips the fill to the padding box. */
-.dshSessionInbox_dockCountWait { background-color: var(--dshSessionInbox-wait); }
-.dshSessionInbox_dockCountUnread { background-color: var(--dshSessionInbox-unread); }
+   backlog at all, so neither is ever a number. */
+.dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
+.dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
 /* The drawer's own mark, and the only thing the button says about a pin: one dot in
    the count's corner with no digits in it. It stands in the count's own box — the
    same height, the same round shape, the same ring and the same corner — so the
@@ -141,10 +132,10 @@ window.__ModuleLoader__.load({
 
    Its fill is the neutral ink, not one of the state colours the count wears: the corner
    should be noticed without sounding an alarm, and a grey says "kept" where amber and
-   green say "waiting" and "finished". That ink is also the rim's, so the dot reads as
-   one flat disc — a mid grey needs no edge to be seen against the button, and the
-   border is kept for the box it shares with the count, not for a line it draws. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 50%; corner-shape: round; background-clip: padding-box; background-color: var(--dsw-alias-label-tertiary); }
+   green say "waiting" and "finished". The fill is the whole mark: a mid grey stands off
+   the button by itself, and a rim drawn in the theme's translucent ink could only ever
+   whisper, because a mark is not a glass surface. */
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-label-tertiary); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so

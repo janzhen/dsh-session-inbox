@@ -662,8 +662,8 @@ ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent'), 'and it st
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
   ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread'],
   'the count names a colour for the two types it can show, and no third');
-ok(ruleHas('.dshSessionInbox_dockCountWait', 'background-color: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour, in the longhand that leaves its clip alone');
-ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background-color: var(--dshSessionInbox-unread)'), 'the count takes the finished colour the same way');
+ok(ruleHas('.dshSessionInbox_dockCountWait', 'background: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour');
+ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbox-unread)'), 'the count takes the finished colour');
 // The fills the count can wear are the same hex in both schemes, so the ink is
 // frozen dark rather than taken from a token that flips with the theme and would
 // leave the digits at 2:1 in one of them.
@@ -699,18 +699,13 @@ ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a roun
 // round controls do; without this the dot is a squircle and the pill's ends square off.
 ok(ruleHas('.dshSessionInbox_dockCount', 'corner-shape: round'), 'the number opts out of the app-wide superellipse, so it stays the pill its radius declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer dot stays the circle its radius declares, for the same reason');
-// The rim is an ink of its own, not the theme's translucent glass token: a translucent
-// border composites with whatever it encloses (or, clipped, with the disc behind it),
-// so it can only ever whisper. Both marks take the neutral the panel's pinned ring is
-// drawn in, and clip their fill so the rim is never tinted by it.
-ok(ruleHas('.dshSessionInbox_dockCount', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), 'the number wears an ink rim, not the translucent glass token');
-ok(ruleHas('.dshSessionInbox_dockDot', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), 'and the drawer dot wears the same ink');
-ok(ruleHas('.dshSessionInbox_dockCount', 'background-clip: padding-box'), "the number's fill stops short of its rim, so the rim is never tinted by it");
-ok(ruleHas('.dshSessionInbox_dockDot', 'background-clip: padding-box'), "and the drawer dot's fill stops short the same way");
-// The dot's fill is the neutral ink rather than one of the state colours: a grey says
-// "kept" where amber and green say "waiting" and "finished". The rim is that same ink,
-// so the mark reads as one flat disc — a mid grey needs no edge to be seen.
-ok(ruleHas('.dshSessionInbox_dockDot', 'background-color: var(--dsw-alias-label-tertiary)'), 'the dot is filled with the neutral ink, not one of the state colours');
+// Neither mark draws a rim. The theme's rim token is a translucent ink built for glass
+// surfaces, and on a mark it can only composite with what it encloses — so it either
+// whispers, or draws nothing at all when the fill is that same ink. Each fill is the
+// whole mark instead, and each stands off the button by itself.
+eq(declared('.dshSessionInbox_dockCount', 'border'), undefined, 'the number draws no rim');
+eq(declared('.dshSessionInbox_dockDot', 'border'), undefined, 'and the drawer dot draws none either');
+ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-alias-label-tertiary)'), 'the dot is filled with the neutral ink, not one of the state colours');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
