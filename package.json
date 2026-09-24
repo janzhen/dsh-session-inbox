@@ -1,0 +1,38 @@
+{
+  "name": "dsh-session-inbox",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Draggable bottom-right inbox for sessions that still need attention.",
+  "icon": "./icon.svg",
+  "meta": {
+    "title": "Session Inbox",
+    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished, sessions still running, and sessions you deferred with the Later control in the Session header."
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}
