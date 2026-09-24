@@ -7,7 +7,7 @@
   "icon": "./icon.svg",
   "meta": {
     "title": "Session Inbox",
-    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished, sessions still running, and sessions you deferred with the Later control in the Session header."
+    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished, sessions still running, and sessions you deferred with the Later control in the composer tool row."
   },
   "exports": {
     ".": "./index.js",

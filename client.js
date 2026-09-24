@@ -2,11 +2,11 @@
  * Session inbox — a draggable floating button at the bottom-right of the frame.
  *
  * Two seats make one feature. The root-scoped `shell.overlay` occupant draws
- * the button and the panel; the Session-scoped
- * `conversation.session.header.utilities` occupant draws the single control that
- * defers the Session being read. All read-only data comes from the standard
- * props those scopes already carry: `useSessions` for the catalog rows and
- * `useSessionStatus` for the per-session facts (`running`,
+ * the button and the panel; the Session-scoped `conversation.input.right`
+ * occupant draws the single control that defers the Session being read, in the
+ * composer's tool row beside the model selector. All read-only data comes from
+ * the standard props those scopes already carry: `useSessions` for the catalog
+ * rows and `useSessionStatus` for the per-session facts (`running`,
  * `pendingInteraction`, `completionUnread`).
  *
  * Those runtime facts cover every attention state except one: the moment a
@@ -35,8 +35,8 @@ window.__ModuleLoader__.load({
     const React = require('react');
 
     const DOCK_ID = 'session-inbox';
-    /** Cell key of the Session-header defer control, which lives beside the dock. */
-    const HEADER_ID = 'session-inbox.later';
+    /** Cell key of the composer-row defer control that fills the dock's queue. */
+    const LATER_ID = 'session-inbox.later';
     const NS = 'sessionInbox';
     /**
      * The card's inset from the viewport edge, paired with the `32px` the
@@ -115,11 +115,11 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_meta { font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_empty { padding: 16px 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
-.dshSessionInbox_headBtn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: .5px solid transparent; border-radius: 14px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
-.dshSessionInbox_headBtn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.dshSessionInbox_headBtn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-.dshSessionInbox_headBtnOn { border-color: var(--dsw-alias-border-l4); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.dshSessionInbox_headBtnOn:hover { background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)); }
+.dshSessionInbox_laterBtn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: .5px solid transparent; border-radius: 14px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dshSessionInbox_laterBtn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshSessionInbox_laterBtn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dshSessionInbox_laterBtnOn { border-color: var(--dsw-alias-border-l4); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshSessionInbox_laterBtnOn:hover { background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)); }
 `;
 
     const ZH = {
@@ -326,9 +326,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The deferred queue shared by the inbox panel and the Session-header control.
+     * The deferred queue shared by the inbox panel and the composer-row control.
      * Both seats register under one `apply`, so the instance is the page's single
-     * truth: a mark made in the header shows up in the panel without either side
+     * truth: a mark made in the composer shows up in the panel without either side
      * knowing about the other. `get()` keeps object identity between changes, so a
      * React subscriber re-renders only on an actual queue change.
      * @returns the queue surface both seats hold.
@@ -588,14 +588,14 @@ window.__ModuleLoader__.load({
 
         /**
          * The page's single deferred queue, shared by both seats registered below.
-         * Owned here rather than by a component so the header control and the panel
-         * observe the same instance.
+         * Owned here rather than by a component so the composer control and the
+         * panel observe the same instance.
          */
         const laterStore = createLaterStore();
 
         /**
          * The dock's rules live in one sheet inserted at the document, not in a
-         * React child of the dock: the header control renders in another tree and
+         * React child of the dock: the composer control renders in another tree and
          * must be styled just as well.
          */
         ctx.effect(() => {
@@ -764,12 +764,12 @@ window.__ModuleLoader__.load({
 
         /**
          * The defer control's clock. The shipped `IconClockOutlineRegular` is the
-         * artwork the neighbouring Session utilities draw, so size, stroke and
-         * proportions match them by construction; the inline copy below repeats that
-         * same 16-unit, 1px-stroke drawing for a composition that lacks the export.
+         * artwork the composer row's own controls draw, so stroke and proportions
+         * match them by construction; the inline copy below repeats that same
+         * 16-unit, 1px-stroke drawing for a composition that lacks the export.
          */
         function ClockGlyph(props) {
-          const size = typeof props.size === 'number' ? props.size : 15;
+          const size = typeof props.size === 'number' ? props.size : 14;
           const ShippedClock = primitive('IconClockOutlineRegular');
           if (ShippedClock !== undefined) return React.createElement(ShippedClock, { size: size });
           return React.createElement('svg', {
@@ -791,13 +791,19 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * The Session-header seat: the only way into the deferred queue, because
+         * The composer-row seat: the only way into the deferred queue, because
          * the decision it records ("read it, no time to handle it yet") is made
-         * while the Session is on screen — and by then the inbox row is gone.
-         * Blank and subagent Sessions render nothing: the inbox filters both out,
-         * so deferring one would create a queue entry nobody can see.
+         * while the Session is on screen — and by then the inbox row is gone. It
+         * leads the tool row's right group, so it sits where the eye already is
+         * once the last message has been read, without joining the controls that
+         * decide how the next message is sent. Blank and subagent Sessions render
+         * nothing: the inbox filters both out, so deferring one would create a
+         * queue entry nobody can see.
+         *
+         * The owner hands this seat no control props (`renderSlot(key, {})`), so
+         * the Session comes from the slot's own standard `sessionId`.
          */
-        function LaterHeaderAction(props) {
+        function LaterComposerAction(props) {
           const later = useLater(props.later);
           const summary = props.useSessions((state) => state.byId[props.sessionId]);
           if (summary === undefined || summary === null) return null;
@@ -808,21 +814,22 @@ window.__ModuleLoader__.load({
           const ShippedTooltip = primitive('Tooltip');
           const button = React.createElement('button', Object.assign({
             type: 'button',
-            className: 'dshSessionInbox_headBtn' + (deferred === true ? ' dshSessionInbox_headBtnOn' : ''),
+            className: 'dshSessionInbox_laterBtn' + (deferred === true ? ' dshSessionInbox_laterBtnOn' : ''),
             'aria-label': label,
             'aria-pressed': deferred === true ? 'true' : 'false',
             onClick: function () {
               if (deferred === true) props.later.clear(props.sessionId);
               else props.later.mark(props.sessionId);
             },
-          }, ShippedTooltip === undefined ? { title: label } : {}), React.createElement(ClockGlyph, { size: 15 }));
-          // The shipped bubble is what the utilities beside this control use; the
-          // native title above only stands in when that primitive is unavailable.
+          }, ShippedTooltip === undefined ? { title: label } : {}), React.createElement(ClockGlyph, { size: 14 }));
+          // The shipped bubble is what the controls beside this one use — the same
+          // upward side and delay, no portal, because the composer card does not
+          // clip. The native title above only stands in when that primitive is
+          // unavailable.
           if (ShippedTooltip === undefined) return button;
           return React.createElement(ShippedTooltip, {
             label: label,
-            side: 'bottom',
-            portal: true,
+            side: 'top',
             delayMs: 500,
           }, button);
         }
@@ -1176,7 +1183,7 @@ window.__ModuleLoader__.load({
           }
 
           // The stylesheet rides the document head (installed by `apply`), so the
-          // header seat renders styled as well.
+          // composer seat renders styled as well.
           const children = [];
           if (open === true) {
             children.push(React.createElement('div', {
@@ -1247,16 +1254,16 @@ window.__ModuleLoader__.load({
           inject: () => ({ later: laterStore }),
         }, InboxDock)), 'session-inbox: overlay entry');
 
-        // The header seat the queue is filled from. It leads the Session utilities
-        // cluster — ahead of the open-in-app control — and only depends on the
-        // slot's own Session-scoped standard props.
-        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities',
-          id: HEADER_ID,
-          order: -20,
+        // The composer-row seat the queue is filled from: the tool row's right
+        // group, ahead of the model selector. It takes the slot's default order,
+        // which puts it at that group's leading edge; only the slot's own
+        // Session-scoped standard props are needed.
+        ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+          name: 'conversation.input.right',
+          id: LATER_ID,
           locale: NS,
           inject: () => ({ later: laterStore }),
-        }, LaterHeaderAction)), 'session-inbox: header entry');
+        }, LaterComposerAction)), 'session-inbox: composer entry');
       },
     };
   },

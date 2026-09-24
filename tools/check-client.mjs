@@ -17,7 +17,7 @@
  *
  * What it checks: the two registrations, the dictionaries, the queue's storage
  * round-trip and defensive reads, group precedence, the removal rule, pruning,
- * and the header control's states. It does not check pixels or real app
+ * and the composer control's states. It does not check pixels or real app
  * integration — that stays with the browser.
  *
  * Run: node tools/check-client.mjs
@@ -30,7 +30,7 @@ import vm from 'node:vm';
 const CLIENT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client.js');
 const LATER_KEY = 'dsh.session-inbox.later.v1';
 const DOCK_SLOT = 'shell.overlay';
-const HEADER_SLOT = 'conversation.session.header.utilities';
+const LATER_SLOT = 'conversation.input.right';
 
 let checks = 0;
 let failures = 0;
@@ -356,8 +356,8 @@ function booth(plugin, label) {
   const record = createCtx();
   plugin.exports.apply(record.ctx);
   const dock = registrationOf(record.registrations, DOCK_SLOT);
-  const header = registrationOf(record.registrations, HEADER_SLOT);
-  return { storage, record, dock, header, queue: dock.options.inject().later, headerQueue: header.options.inject().later };
+  const later = registrationOf(record.registrations, LATER_SLOT);
+  return { storage, record, dock, later, queue: dock.options.inject().later, laterQueue: later.options.inject().later };
 }
 
 // ---------------------------------------------------------------------------
@@ -480,11 +480,11 @@ function pressFab(root) {
   return root.render();
 }
 
-/** The header control's own button, unwrapped from whatever bubble anchors it. */
-function headerButtonOf(tree) {
+/** The composer control's own button, unwrapped from whatever bubble anchors it. */
+function laterButtonOf(tree) {
   if (tree !== null && tree !== undefined && tree.type === 'button') return tree;
   const nodes = findAll(tree, (node) => node.type === 'button');
-  if (nodes.length === 0) throw new Error('the header seat rendered no button');
+  if (nodes.length === 0) throw new Error('the composer seat rendered no button');
   return nodes[0];
 }
 
@@ -508,16 +508,16 @@ function drawDeep(element, depth = 2) {
 const plugin = loadPlugin();
 const base = booth(plugin, 'wiring');
 
-eq(base.record.injections, [DOCK_SLOT, HEADER_SLOT], 'both seats inject into their slots');
+eq(base.record.injections, [DOCK_SLOT, LATER_SLOT], 'both seats inject into their slots');
 eq(base.record.registrations.map((entry) => entry.options.id), ['session-inbox', 'session-inbox.later'], 'each seat has its own cell id');
-eq(base.header.options.order, -20, 'the header control leads the utilities cluster, ahead of the open-in-app control at -10');
-eq(base.header.options.locale, 'sessionInbox', 'the header control declares its dictionary namespace');
+eq(base.later.options.order, undefined, 'the composer control claims no position, so the seat default orders it');
+eq(base.later.options.locale, 'sessionInbox', 'the composer control declares its dictionary namespace');
 eq(base.record.dictionaries['sessionInbox:zh'].close, '关闭收件箱', 'the zh dictionary is registered under the plugin namespace');
 ok(plugin.document.head.children.length === 1, 'apply installs one document-level stylesheet');
 ok(plugin.document.head.children[0].attributes['data-plugin-css'] === 'dsh-session-inbox', 'the stylesheet is tagged for its owner');
-ok(plugin.document.head.children[0].textContent.includes('dshSessionInbox_headBtn'), 'the stylesheet carries the header control rules');
-ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-interactive-bg-hover'), 'the header control hovers with the token its neighbours use');
-ok(plugin.document.head.children[0].textContent.includes('width: 28px; height: 28px'), 'the header control matches the 28px Session utility size');
+ok(plugin.document.head.children[0].textContent.includes('dshSessionInbox_laterBtn'), 'the stylesheet carries the composer control rules');
+ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-interactive-bg-hover'), 'the composer control hovers with the token its neighbours use');
+ok(plugin.document.head.children[0].textContent.includes('width: 28px; height: 28px'), 'the composer control matches the 28px size of the controls beside it');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-button-floating-fill'), 'the floating button takes the platform floating surface');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-elevation-panel'), 'the floating button takes the platform elevation');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-specific-menu'), 'the panel takes the platform dropdown surface');
@@ -535,7 +535,7 @@ ok(cssRule('.dshSessionInbox_panel').includes('width: max-content'), 'the card i
 ok(cssRule('.dshSessionInbox_panel').includes('min-width: 280px'), 'a short inbox still reads as a card');
 ok(cssRule('.dshSessionInbox_panel').includes('max-width: min(420px, calc(100vw - 32px))'), 'one long title cannot turn the card into a banner, or outgrow the window');
 ok(plugin.listeners.some((entry) => entry.type === 'storage') === true, 'apply listens for other tabs writing the queue');
-ok(base.headerQueue === base.queue, 'both seats share one queue instance');
+ok(base.laterQueue === base.queue, 'both seats share one queue instance');
 
 for (const locale of ['zh', 'en']) {
   const dict = base.record.dictionaries['sessionInbox:' + locale];
@@ -708,14 +708,14 @@ eq(Object.keys(edge.queue.get()), [], 'entering the deferred session dequeues it
 
 // The primary flow: the session is on screen, the user defers it there, and the
 // snapshots that follow are not a fresh entry, so the queue keeps it.
-const headerOnEdge = createRoot(edge.header.component, {
+const laterOnEdge = createRoot(edge.later.component, {
   later: edge.queue,
   sessionId: 'a',
   t: (key) => key,
   useSessions: (selector) => selector(edgeLive.sessions),
 });
-headerButtonOf(headerOnEdge.render()).props.onClick();
-eq(Object.keys(edge.queue.get()), ['a'], 'the header control defers the session being read');
+laterButtonOf(laterOnEdge.render()).props.onClick();
+eq(Object.keys(edge.queue.get()), ['a'], 'the composer control defers the session being read');
 edgeLive.sessions = snapshot([session('a', { retainedBy: { mainView: 1 }, updatedAt: 2000 }), session('b')]);
 edgeRoot.flush();
 eq(Object.keys(edge.queue.get()), ['a'], 'snapshots of the session being read do not dequeue it');
@@ -731,65 +731,66 @@ eq(Object.keys(edge.queue.get()), [], 'opening a deferred row clears it even wit
 eq(edge.record.opened, ['a'], 'opening a row still opens the session');
 
 // ---------------------------------------------------------------------------
-// 6. The header control.
+// 6. The composer-row control.
 // ---------------------------------------------------------------------------
 
-const headerBooth = booth(plugin, 'header control');
-const headerLive = { sessions: snapshot([session('a')]) };
-/** The header seat's props for the current catalog: the queue plus the slot's own standard props. */
-function headerPropsFor(sessionId) {
+const laterBooth = booth(plugin, 'composer control');
+const laterLive = { sessions: snapshot([session('a')]) };
+/** The composer seat's props for the current catalog: the queue plus the slot's own standard props. */
+function laterPropsFor(sessionId) {
   return {
-    later: headerBooth.headerQueue,
+    later: laterBooth.laterQueue,
     sessionId,
     t: (key) => key,
-    useSessions: (selector) => selector(headerLive.sessions),
+    useSessions: (selector) => selector(laterLive.sessions),
   };
 }
-const headerRoot = createRoot(headerBooth.header.component, headerPropsFor('a'));
+const laterRoot = createRoot(laterBooth.later.component, laterPropsFor('a'));
 
-// The shipped bubble anchors the control, exactly as the neighbouring utilities do.
-let bubble = headerRoot.render();
+// The shipped bubble anchors the control, exactly as the controls beside it do.
+let bubble = laterRoot.render();
 eq(bubble.type === 'button', false, 'the control is anchored by a tooltip, not left to the native title');
 eq(bubble.props.label, 'laterAdd', 'the bubble carries the localized action name');
-eq(bubble.props.portal, true, 'the bubble escapes the header clipping container');
-let button = headerButtonOf(bubble);
-eq(button.type, 'button', 'the header seat renders a button');
+eq(bubble.props.side, 'top', 'the bubble opens upward, the way the composer row does');
+eq(bubble.props.portal, undefined, 'the bubble stays in the composer card, which does not clip');
+let button = laterButtonOf(bubble);
+eq(button.type, 'button', 'the composer seat renders a button');
 eq(button.props.title, undefined, 'no native title competes with the shipped bubble');
 eq(button.props['aria-label'], 'laterAdd', 'an undeferred session offers to keep it for later');
 eq(button.props['aria-pressed'], 'false', 'the control reports its unpressed state');
-eq(button.props.className, 'dshSessionInbox_headBtn', 'an unpressed control carries only the base class');
+eq(button.props.className, 'dshSessionInbox_laterBtn', 'an unpressed control carries only the base class');
 // The glyph is a component element, so render it to see what it actually draws.
 const glyph = drawDeep(button.props.children[0]);
 eq(glyph.props['data-shipped'], 'clock', 'the clock is the shipped artwork, not an imitation');
-eq(glyph.props.width, 15, 'the shipped clock is asked for the utilities 15px size');
+eq(glyph.props.width, 14, 'the shipped clock is asked for the composer row 14px size');
 button.props.onClick();
-headerRoot.flush();
-ok(headerBooth.headerQueue.get().a !== undefined, 'pressing the control defers the session');
-bubble = headerRoot.render();
-button = headerButtonOf(bubble);
+laterRoot.flush();
+ok(laterBooth.laterQueue.get().a !== undefined, 'pressing the control defers the session');
+bubble = laterRoot.render();
+button = laterButtonOf(bubble);
 eq(bubble.props.label, 'laterRemove', 'a deferred session offers to leave the queue');
 eq(button.props['aria-pressed'], 'true', 'the control reports its pressed state');
-eq(button.props.className, 'dshSessionInbox_headBtn dshSessionInbox_headBtnOn', 'the pressed state is styled');
+eq(button.props.className, 'dshSessionInbox_laterBtn dshSessionInbox_laterBtnOn', 'the pressed state is styled');
 button.props.onClick();
-headerRoot.flush();
-eq(Object.keys(headerBooth.headerQueue.get()), [], 'pressing it again clears the deferral');
+laterRoot.flush();
+eq(Object.keys(laterBooth.laterQueue.get()), [], 'pressing it again clears the deferral');
 
-headerLive.sessions = snapshot([session('a', { blank: true })]);
-eq(createRoot(headerBooth.header.component, headerPropsFor('a')).render(), null, 'a blank session gets no control');
-headerLive.sessions = snapshot([session('a', { origin: 'subagent' })]);
-eq(createRoot(headerBooth.header.component, headerPropsFor('a')).render(), null, 'a subagent session gets no control');
+laterLive.sessions = snapshot([session('a', { blank: true })]);
+eq(createRoot(laterBooth.later.component, laterPropsFor('a')).render(), null, 'a blank session gets no control');
+laterLive.sessions = snapshot([session('a', { origin: 'subagent' })]);
+eq(createRoot(laterBooth.later.component, laterPropsFor('a')).render(), null, 'a subagent session gets no control');
 
 // A composition whose artwork module lacks the clock and the bubble still gets a
 // working control: the fallback repeats the shipped drawing rather than inventing
 // a second look.
-const bareBooth = booth(loadPlugin({ bareArtwork: true }), 'header control, artwork missing');
-bareBooth.headerQueue.mark('a');
-headerLive.sessions = snapshot([session('a')]);
-const bareButton = headerButtonOf(createRoot(bareBooth.header.component, {
-  later: bareBooth.headerQueue,
+const bareBooth = booth(loadPlugin({ bareArtwork: true }), 'composer control, artwork missing');
+bareBooth.laterQueue.mark('a');
+laterLive.sessions = snapshot([session('a')]);
+const bareButton = laterButtonOf(createRoot(bareBooth.later.component, {
+  later: bareBooth.laterQueue,
   sessionId: 'a',
   t: (key) => key,
-  useSessions: (selector) => selector(headerLive.sessions),
+  useSessions: (selector) => selector(laterLive.sessions),
 }).render());
 eq(bareButton.props.title, 'laterRemove', 'without the bubble the control falls back to a native title');
 const fallbackGlyph = drawDeep(bareButton.props.children[0]);
