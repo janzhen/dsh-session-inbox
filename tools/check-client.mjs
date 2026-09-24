@@ -2,24 +2,28 @@
  * Offline smoke harness for the Session inbox client half.
  *
  * The client bundle is a plain script that registers a factory with the browser's
- * module loader, and its two seats render inside the shipped app. Neither is
- * reachable from a bare Node process, and this environment has no browser
+ * module loader, and its one seat renders inside the shipped app. That seat is
+ * not reachable from a bare Node process, and this environment has no browser
  * automation, so this harness supplies the smallest fakes that let the real
  * `client.js` run unmodified:
  *
  *   - `window.__ModuleLoader__`, `document`, `localStorage` and the event targets
- *     the bundle touches;
+ *     the bundle touches — the storage document is a tripwire rather than a
+ *     dependency: the plugin owns no state, so it must never open one;
  *   - a hook runtime that renders a component function again on demand, which is
- *     what the deferred queue's removal rule needs (it is an edge detector over
- *     successive catalog snapshots, not a pure per-render function);
- *   - a `ctx` that records slot registrations, injections, dictionaries and the
- *     effects `apply()` installs.
+ *     how a test changes the fakes it feeds in and asks for another pass;
+ *   - a `ctx` that records slot registrations, injections, dictionaries, host
+ *     lookups and the effects `apply()` installs.
  *
- * What it checks: the two registrations, the dictionaries, the queue's storage
- * round-trip and defensive reads, group precedence, the count's type and number
- * (and the sentence the panel head, the tooltip and the accessible name share),
- * the removal rule, pruning, and the composer control's states. It does not check
- * pixels or real app integration — that stays with the browser.
+ * What it checks: the single registration and its absent inject face, the
+ * dictionaries, how the drawer reads the runtime's pin set through the standard
+ * `useWorkspaces` prop (an unanswered snapshot files nothing, a ready one files
+ * the pins in pin order), group precedence and the pinned row's mark, the
+ * count's type and number — and the sentence the panel head, the tooltip and the
+ * accessible name share — with the pinned drawer kept out of that number, the
+ * bare dot the button draws in the number's place, and the measured panel
+ * placement. It does not check pixels or real app integration — that stays with
+ * the browser.
  *
  * Run: node tools/check-client.mjs
  */
@@ -29,9 +33,7 @@ import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 
 const CLIENT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client.js');
-const LATER_KEY = 'dsh.session-inbox.later.v1';
 const DOCK_SLOT = 'shell.overlay';
-const LATER_SLOT = 'conversation.input.right';
 
 let checks = 0;
 let failures = 0;
@@ -54,7 +56,7 @@ function eq(actual, expected, label) {
   }
 }
 
-/** A monotonic clock, so deferral order never depends on how fast the suite runs. */
+/** A monotonic clock, so a row's relative time never depends on how fast the suite runs. */
 let clock = 1700000000000;
 Date.now = () => (clock += 1000);
 
@@ -210,15 +212,34 @@ function useViewport(width, height) {
 // Browser and Cordis stand-ins.
 // ---------------------------------------------------------------------------
 
+/**
+ * A storage document that logs every touch. The plugin keeps no state of its
+ * own, so the sections below assert this log stays empty: one `getItem` here
+ * would mean a second, staler copy of the runtime's pin set had appeared.
+ */
 function createStorage(seed) {
   const map = new Map(Object.entries(seed === undefined ? {} : seed));
+  const touched = [];
   return {
-    getItem: (key) => (map.has(key) === true ? map.get(key) : null),
-    setItem: (key, value) => { map.set(key, String(value)); },
-    removeItem: (key) => { map.delete(key); },
-    clear: () => { map.clear(); },
+    getItem: (key) => {
+      touched.push('getItem ' + key);
+      return map.has(key) === true ? map.get(key) : null;
+    },
+    setItem: (key, value) => {
+      touched.push('setItem ' + key);
+      map.set(key, String(value));
+    },
+    removeItem: (key) => {
+      touched.push('removeItem ' + key);
+      map.delete(key);
+    },
+    clear: () => {
+      touched.push('clear');
+      map.clear();
+    },
     key: (at) => [...map.keys()][at] ?? null,
     get length() { return map.size; },
+    touched,
   };
 }
 
@@ -285,13 +306,10 @@ function loadPlugin(options) {
   window.__ModuleLoader__.load = (definition) => { captured = definition; };
   vm.runInThisContext(readFileSync(CLIENT_PATH, 'utf8'), { filename: 'client.js' });
   if (captured === undefined) throw new Error('the bundle registered no factory');
-  // Shipped artwork is faked as marker components: enough to prove which path the
-  // plugin takes, without reimplementing the icon set in the harness.
+  // Shipped artwork is faked as a marker component: enough to prove which path the
+  // plugin takes, without reimplementing the icon set in the harness. The dock
+  // draws its row marks from `StateDot` and nothing else.
   const artwork = options !== undefined && options.bareArtwork === true ? {} : {
-    IconClockOutlineRegular: function IconClockOutlineRegular(props) {
-      return React.createElement('svg', { 'data-shipped': 'clock', width: props.size });
-    },
-    Tooltip: function Tooltip() {},
     StateDot: function StateDot(props) {
       return React.createElement('span', { 'data-shipped': 'state-dot', 'data-state': props.state, 'data-appearance': props.appearance });
     },
@@ -306,13 +324,14 @@ function loadPlugin(options) {
   return { exports, listeners, required, document: documentStub, window };
 }
 
-/** One `ctx` recording every registration, injection, dictionary and effect. */
+/** One `ctx` recording every registration, injection, dictionary, lookup and effect. */
 function createCtx() {
   const registrations = [];
   const injections = [];
   const labels = [];
   const dictionaries = {};
   const opened = [];
+  const gets = [];
   const cleanups = [];
   const ctx = {
     effect(callback, label) {
@@ -323,6 +342,7 @@ function createCtx() {
     },
     interval() { return () => {}; },
     get(name) {
+      gets.push(name);
       if (name === 'uiWorkspace') return { openSession: (id) => opened.push(id) };
       return undefined;
     },
@@ -336,7 +356,7 @@ function createCtx() {
       register(options, component) { registrations.push({ options, component }); return () => {}; },
     },
   };
-  return { ctx, registrations, injections, labels, dictionaries, opened, cleanups };
+  return { ctx, registrations, injections, labels, dictionaries, opened, gets, cleanups };
 }
 
 function registrationOf(registrations, slot) {
@@ -346,8 +366,10 @@ function registrationOf(registrations, slot) {
 }
 
 /**
- * One page under test: its own storage document, its own `apply`, and the queue
- * both of its seats share.
+ * One page under test: its own storage document and its own `apply`. The plugin
+ * owns a single seat whose props are the standard kit the slot runtime hands
+ * every occupant, so there is no inject face to pull and no second seat to share
+ * anything with.
  * @param label - section heading, or undefined for a silent booth.
  */
 function booth(plugin, label) {
@@ -357,8 +379,7 @@ function booth(plugin, label) {
   const record = createCtx();
   plugin.exports.apply(record.ctx);
   const dock = registrationOf(record.registrations, DOCK_SLOT);
-  const later = registrationOf(record.registrations, LATER_SLOT);
-  return { storage, record, dock, later, queue: dock.options.inject().later, laterQueue: later.options.inject().later };
+  return { storage, record, dock };
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +404,20 @@ function snapshot(rows, phase = 'ready') {
   return { ids: rows.map((row) => row.id), byId, phase, projectionsBySession: {} };
 }
 
+/**
+ * A workspace snapshot shaped the way the runtime hands one to the root hook the
+ * dock reads the pin set through. `pinnedSessionIds` is the registry-global pin
+ * set in pin order, most recently pinned first.
+ */
+function workspaceSnapshot(pinnedSessionIds, extra) {
+  return Object.assign({
+    phase: 'ready',
+    state: 'idle',
+    pinnedSessionIds,
+    archivedSessionIds: [],
+  }, extra);
+}
+
 function statuses(entries) {
   const map = new Map();
   for (const [id, value] of Object.entries(entries)) {
@@ -391,13 +426,12 @@ function statuses(entries) {
   return map;
 }
 
-/** A dock instance fed by a mutable catalog/status pair. */
-function dockRoot(registration, queue, live) {
+/** A dock instance fed by a mutable catalog/status/workspace triple. */
+function dockRoot(registration, live) {
   return createRoot(registration.component, {
-    later: queue,
     useSessions: (selector) => selector(live.sessions),
     useSessionStatus: (selector) => selector(live.status),
-    useSessionRetainInfo: () => undefined,
+    useWorkspaces: (selector) => selector(live.workspaces),
   });
 }
 
@@ -456,6 +490,11 @@ function badgeOf(tree) {
   return { text: textOf(nodes[0]), className: nodes[0].props.className };
 }
 
+/** The drawer's own corner mark, or null when the button wears a number instead. */
+function dotNode(tree) {
+  return findAll(tree, (node) => node.props.className === 'dshSessionInbox_dockDot')[0] ?? null;
+}
+
 /** The panel head's own summary line, which exists only while the card is open. */
 function hintOf(tree) {
   const nodes = findAll(tree, (node) => node.props.className === 'dshSessionInbox_panelHint');
@@ -501,14 +540,6 @@ function pressFab(root) {
   return root.render();
 }
 
-/** The composer control's own button, unwrapped from whatever bubble anchors it. */
-function laterButtonOf(tree) {
-  if (tree !== null && tree !== undefined && tree.type === 'button') return tree;
-  const nodes = findAll(tree, (node) => node.type === 'button');
-  if (nodes.length === 0) throw new Error('the composer seat rendered no button');
-  return nodes[0];
-}
-
 /**
  * Render an element down to the host element it finally draws, through up to
  * `depth` component wrappers — the only way to see what an icon element actually
@@ -523,22 +554,44 @@ function drawDeep(element, depth = 2) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Wiring: registrations, dictionaries, stylesheet, storage listener.
+// 1. Wiring: one seat, the dictionaries, the stylesheet, no state of its own.
 // ---------------------------------------------------------------------------
 
 const plugin = loadPlugin();
 const base = booth(plugin, 'wiring');
 
-eq(base.record.injections, [DOCK_SLOT, LATER_SLOT], 'both seats inject into their slots');
-eq(base.record.registrations.map((entry) => entry.options.id), ['session-inbox', 'session-inbox.later'], 'each seat has its own cell id');
-eq(base.later.options.order, undefined, 'the composer control claims no position, so the seat default orders it');
-eq(base.later.options.locale, 'sessionInbox', 'the composer control declares its dictionary namespace');
+eq(base.record.injections, [DOCK_SLOT], 'the plugin injects into one slot: the frame overlay');
+eq(base.record.registrations.length, 1, 'the plugin registers exactly one seat');
+eq(base.record.registrations.map((entry) => entry.options.id), ['session-inbox'], 'the seat keeps its own cell id');
+eq(base.record.registrations.filter((entry) => entry.options.name === 'conversation.input.right').length, 0, 'no seat is registered in the composer row any more');
+eq(base.dock.options.order, 100, 'the dock keeps the order it claims in the overlay layer');
+eq(base.dock.options.label(), 'title', 'the seat names itself with the plugin title');
+eq(base.dock.options.inject, undefined, 'the overlay seat declares no inject face: every fact it reads is a standard prop');
+eq(base.record.labels, [
+  'session-inbox: locale zh',
+  'session-inbox: locale en',
+  'session-inbox: stylesheet',
+  'session-inbox: overlay entry',
+], 'apply installs two dictionaries, one stylesheet and one seat, and nothing else');
+eq(base.storage.touched, [], 'apply opens no storage document: the plugin keeps no state of its own');
+ok(plugin.listeners.length === 0, 'apply installs no listener at all: there is no second copy of the pin set to keep in step');
+
 eq(base.record.dictionaries['sessionInbox:zh'].close, '关闭收件箱', 'the zh dictionary is registered under the plugin namespace');
+
+for (const locale of ['zh', 'en']) {
+  const dict = base.record.dictionaries['sessionInbox:' + locale];
+  ok(dict !== undefined, locale + ' dictionary is registered');
+  eq(typeof dict.pinned === 'string' && dict.pinned !== '', true, locale + ' dictionary names the pinned drawer');
+  eq([dict.later, dict.laterAdd, dict.laterRemove].every((value) => value === undefined), true, locale + ' dictionary drops the three deferral words');
+}
+
+eq(base.record.dictionaries['sessionInbox:zh'].pinned, '置顶', 'the zh dictionary names the drawer 置顶');
+eq(base.record.dictionaries['sessionInbox:en'].pinned, 'Pinned', 'the en dictionary names the drawer Pinned');
+
 ok(plugin.document.head.children.length === 1, 'apply installs one document-level stylesheet');
 ok(plugin.document.head.children[0].attributes['data-plugin-css'] === 'dsh-session-inbox', 'the stylesheet is tagged for its owner');
-ok(plugin.document.head.children[0].textContent.includes('dshSessionInbox_laterBtn'), 'the stylesheet carries the composer control rules');
-ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-interactive-bg-hover'), 'the composer control hovers with the token its neighbours use');
-ok(plugin.document.head.children[0].textContent.includes('width: 28px; height: 28px'), 'the composer control matches the 28px size of the controls beside it');
+ok(plugin.document.head.children[0].textContent.includes('dshSessionInbox_laterBtn') === false, 'the stylesheet carries no composer-control rules any more');
+ok(plugin.document.head.children[0].textContent.includes('--dshSessionInbox-later') === false, 'no rule names a deferred colour any more');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-button-floating-fill'), 'the floating button takes the platform floating surface');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-elevation-panel'), 'the floating button takes the platform elevation');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-specific-menu'), 'the panel takes the platform dropdown surface');
@@ -557,28 +610,32 @@ const countVariants = () => countRules().filter((line) => /^\.dshSessionInbox_do
 // The count used to wear one red whatever it was counting. It now wears the type
 // it is counting, so no count rule names the error red any more.
 ok(countRules().length > 0 && countRules().every((line) => line.includes('--dsw-alias-state-error-primary') === false), 'no count rule wears the error red any more');
-// One mapping, three surfaces: the dock names each state's colour once, and both
-// the panel's row marks and the count read those names. A second copy of the
-// mapping is how the two drift apart.
+// One mapping, four surfaces: the dock names each state's colour once, and the
+// panel's row marks, the count and the drawer's dot all read those names. A
+// second copy of the mapping is how those surfaces drift apart.
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-wait: var(--dsw-alias-state-warn-primary)'), 'the dock names the waiting colour');
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-unread: var(--dsw-alias-state-success-primary)'), 'the dock names the finished colour');
-ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-later: var(--dsw-alias-label-tertiary)'), 'the dock names the deferred colour');
+ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-pinned: var(--dsw-alias-label-tertiary)'), 'the dock names the drawer colour');
 ok(ruleHas('.dshSessionInbox_markWait', 'background: var(--dshSessionInbox-wait)'), 'the row mark reads the same waiting colour');
 ok(ruleHas('.dshSessionInbox_markUnread', 'background: var(--dshSessionInbox-unread)'), 'the row mark reads the same finished colour');
-ok(ruleHas('.dshSessionInbox_markLater', 'border: 1.5px solid var(--dshSessionInbox-later)'), 'the row mark reads the same deferred colour');
-// A turn in flight gets no rule here at all: it is not a type the count can wear,
-// because there is nothing actionable to number while it runs.
+ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent') && ruleHas('.dshSessionInbox_markPinned', 'border: 1.5px solid var(--dshSessionInbox-pinned)'), 'the pinned row mark is the hollow step, and reads the same drawer colour');
+// A turn in flight and a pinned drawer get no rule here at all: neither is a type
+// the count can wear, because neither is a backlog for the number to claim.
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
-  ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread', '.dshSessionInbox_dockCountLater'],
-  'the count names a colour for the three types it can show, and no fourth');
+  ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread'],
+  'the count names a colour for the two types it can show, and no third');
 ok(ruleHas('.dshSessionInbox_dockCountWait', 'background: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour');
 ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbox-unread)'), 'the count takes the finished colour');
-ok(ruleHas('.dshSessionInbox_dockCountLater', 'background: var(--dshSessionInbox-later)'), 'the count takes the deferred colour');
 // The three fills are the same hex in both schemes, so the ink is frozen dark
 // rather than taken from a token that flips with the theme and would leave the
 // digits at 2:1 in one of them.
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-ink: #0f1115'), 'the count ink is frozen, because its fills do not flip with the theme');
 ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), 'the count reads that one ink');
+// The drawer's mark on the button: the number's corner holds either a figure or
+// this dot, never both, so the two can never be read as one statement.
+ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.dshSessionInbox_dockDot', 'top: -3px; right: -3px'), "the dot sits in the number's own corner, so the two can never stand side by side");
+ok(ruleHas('.dshSessionInbox_dockDot', 'width: 10px; height: 10px') && ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
+ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dshSessionInbox-pinned)'), 'the dot wears the drawer colour the row marks use');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
@@ -588,103 +645,98 @@ ok(cssRule('.dshSessionInbox_panelBody').includes('overflow-y: auto; overflow-x:
 ok(cssRule('.dshSessionInbox_panel').includes('width: max-content'), 'the card is as wide as its widest row, not a fixed 420px');
 ok(cssRule('.dshSessionInbox_panel').includes('min-width: 280px'), 'a short inbox still reads as a card');
 ok(cssRule('.dshSessionInbox_panel').includes('max-width: min(420px, calc(100vw - 32px))'), 'one long title cannot turn the card into a banner, or outgrow the window');
-ok(plugin.listeners.some((entry) => entry.type === 'storage') === true, 'apply listens for other tabs writing the queue');
-ok(base.laterQueue === base.queue, 'both seats share one queue instance');
-
-for (const locale of ['zh', 'en']) {
-  const dict = base.record.dictionaries['sessionInbox:' + locale];
-  ok(dict !== undefined, locale + ' dictionary is registered');
-  eq([dict.later, dict.laterAdd, dict.laterRemove].every((value) => typeof value === 'string' && value !== ''), true, locale + ' dictionary names the queue, its add and its remove');
-}
 
 // ---------------------------------------------------------------------------
-// 2. The queue: mark, persist, reload, defensive reads.
+// 2. The pin set: the runtime's own, read through a standard prop.
+//
+// The drawer is the runtime's pin set and nothing else. The dock reads it
+// through `useWorkspaces`, the same kind of standard prop `useSessions` already
+// is, and keeps no copy: a snapshot that cannot answer means "unknown", which
+// files nothing rather than filing an empty drawer.
 // ---------------------------------------------------------------------------
 
-console.log('\n# queue storage');
-base.queue.mark('a');
-eq(JSON.parse(base.storage.getItem(LATER_KEY)), { a: base.queue.get().a }, 'a mark is persisted');
-ok(typeof base.queue.get().a === 'number' && base.queue.get().a > 0, 'a mark records when it was deferred');
-const markedAt = base.queue.get().a;
-base.queue.mark('a');
-eq(base.queue.get().a, markedAt, 'deferring the same session twice keeps the first moment');
-base.queue.clear('missing');
-eq(Object.keys(base.queue.get()), ['a'], 'clearing an undeferred session changes nothing');
+const pinBooth = booth(plugin, 'the pin set');
+const pinLive = {
+  // The pin order is the only order the drawer uses, so the fixture makes it the
+  // opposite of the recency order: 'b' was pinned last, though 'a' changed later.
+  sessions: snapshot([session('a', { updatedAt: 5000 }), session('b', { updatedAt: 1000 })]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot(['b', 'a']),
+};
+const pinRoot = dockRoot(pinBooth.dock, pinLive);
+/** The drawer's rows at this moment, with the card open so the groups exist. */
+const pinnedRows = () => rowsOf(readGroups(openedTree(pinRoot)), 'pinned');
 
-// A later page load reads the same document back.
-useStorage(base.storage);
-const reloaded = createCtx();
-plugin.exports.apply(reloaded.ctx);
-eq(Object.keys(registrationOf(reloaded.registrations, DOCK_SLOT).options.inject().later.get()), ['a'], 'a fresh apply reads the queue back');
+eq(pinnedRows(), ['b:pinned', 'a:pinned'], "the drawer reads in the runtime's own pin order, most recently pinned first, not by recency");
 
-console.log('\n# queue storage, hostile documents');
-useStorage(createStorage({ [LATER_KEY]: '{ not json' }));
-const corruptCtx = createCtx();
-plugin.exports.apply(corruptCtx.ctx);
-eq(Object.keys(registrationOf(corruptCtx.registrations, DOCK_SLOT).options.inject().later.get()), [], 'a corrupt document reads as an empty queue');
-useStorage(createStorage({ [LATER_KEY]: JSON.stringify({ good: 12, bad: 'x', alsoBad: -1, list: [] }) }));
-const shapeCtx = createCtx();
-plugin.exports.apply(shapeCtx.ctx);
-eq(Object.keys(registrationOf(shapeCtx.registrations, DOCK_SLOT).options.inject().later.get()), ['good'], 'only positive numeric entries survive a foreign document');
-const refusing = createStorage();
-refusing.setItem = () => { throw new Error('quota'); };
-useStorage(refusing);
-const refusingCtx = createCtx();
-plugin.exports.apply(refusingCtx.ctx);
-const refusingQueue = registrationOf(refusingCtx.registrations, DOCK_SLOT).options.inject().later;
-refusingQueue.mark('a');
-eq(Object.keys(refusingQueue.get()), ['a'], 'a refused write still defers in memory');
+// A snapshot that has not arrived is not an empty pin set: the drawer files nothing
+// rather than reading the model's starting placeholder as an answer. A stream that
+// failed is the other case — by then the set it carries is Host-confirmed, and the
+// model keeps its last projection visible, so the inbox keeps drawing it.
+pinLive.workspaces = workspaceSnapshot(['b', 'a'], { phase: 'pending' });
+eq(pinnedRows(), [], 'a snapshot that has not answered files nothing as pinned');
+pinLive.workspaces = workspaceSnapshot(['b', 'a'], { state: 'error' });
+eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'a dead stream keeps the set the host already confirmed on screen');
+pinLive.workspaces = null;
+eq(pinnedRows(), [], 'a missing snapshot files nothing as pinned');
+pinLive.workspaces = workspaceSnapshot(undefined);
+eq(pinnedRows(), [], 'a snapshot carrying no pin array files nothing as pinned');
+pinLive.workspaces = workspaceSnapshot(['b', 'a']);
+eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'the drawer comes back with the snapshot, without a reload');
+
+// The pin set is the runtime's data, and this plugin may only read it.
+pinLive.workspaces = workspaceSnapshot(['b', 'a', 'b']);
+eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'a repeated identity files one row, on its first mention');
+const pins = ['b', 'ghost'];
+pinLive.workspaces = workspaceSnapshot(pins);
+eq(pinnedRows(), ['b:pinned'], 'a pin for a Session the catalog does not carry draws no row');
+ok(pinLive.workspaces.pinnedSessionIds === pins, "the very array the snapshot handed over is still the runtime's own");
+eq(pinBooth.storage.touched, [], 'reading the pin set opens no storage document, because the plugin keeps no copy of it');
 
 // ---------------------------------------------------------------------------
 // 3. Groups and the badge.
 // ---------------------------------------------------------------------------
 
 const groupsBooth = booth(plugin, 'groups');
-const store = groupsBooth.queue;
-const live = { sessions: snapshot([session('a')]), status: statuses({}) };
-const root = dockRoot(groupsBooth.dock, store, live);
+const live = {
+  sessions: snapshot([session('a'), session('b'), session('c'), session('d')]),
+  status: statuses({ b: { completionUnread: true }, c: { running: true } }),
+  workspaces: workspaceSnapshot(['d', 'c', 'a']),
+};
+const root = dockRoot(groupsBooth.dock, live);
 
-store.mark('a');
-store.mark('c');
-store.mark('d');
-live.sessions = snapshot([session('a'), session('b'), session('c'), session('d')]);
-live.status = statuses({ b: { completionUnread: true }, c: { running: true } });
 root.flush();
 let tree = pressFab(root);
 let groups = readGroups(tree);
-eq(rowsOf(groups, 'later'), ['d:later', 'a:later'], 'deferred idle sessions fill the queue, most recently deferred first');
-eq(rowsOf(groups, 'running'), ['c:run'], 'a deferred session that is running shows as running instead');
+eq(rowsOf(groups, 'pinned'), ['d:pinned', 'a:pinned'], 'pinned idle sessions fill the drawer, in pin order');
+eq(rowsOf(groups, 'running'), ['c:run'], 'a pinned session that is running shows as running instead');
 eq(rowsOf(groups, 'unread'), ['b:unread'], 'a finished session stays in its own group');
-eq(badgeOf(tree), { text: '3', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the deferred pair and the finished one, and takes the finished colour, under its one count style');
+eq(badgeOf(tree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the finished one and not the drawer, and takes the finished colour, under its one count style');
 const tray = drawDeep(fabOf(tree).props.children[0]);
 eq(tray.props.strokeWidth / Number(tray.props.viewBox.split(' ')[2]), 1 / 16, 'the floating button glyph keeps the shipped 1-in-16 stroke weight');
 
 live.status = statuses({ a: { completionUnread: true }, c: { running: true }, d: { pendingInteraction: { key: 'k', kind: 'question', sessionId: 'd' } } });
 root.flush();
 groups = readGroups(root.render());
-eq(rowsOf(groups, 'later'), [], 'nothing stays in the deferral group once another state applies');
-eq(rowsOf(groups, 'unread'), ['a:unread'], 'a deferred session that finishes unread shows as unfinished');
-eq(rowsOf(groups, 'running'), ['c:run'], 'a deferred session that runs again shows as running');
-eq(rowsOf(groups, 'waiting'), ['d:wait'], 'a deferred session that asks something shows as waiting');
-eq(badgeOf(root.render()), { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' }, 'the count is the same whatever is pending, running sessions stay uncounted, and the waiting row wins the colour');
+eq(rowsOf(groups, 'pinned'), [], 'nothing stays in the drawer once another state applies');
+eq(rowsOf(groups, 'unread'), ['a:unread'], 'a pinned session that finishes unread shows as unfinished');
+eq(rowsOf(groups, 'running'), ['c:run'], 'a pinned session that runs again shows as running');
+eq(rowsOf(groups, 'waiting'), ['d:wait'], 'a pinned session that asks something shows as waiting');
+eq(badgeOf(root.render()), { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' }, 'the count is the same whatever is pending, running and pinned sessions stay uncounted, and the waiting row wins the colour');
 
 live.status = statuses({});
 root.flush();
-tree = root.render();
-groups = readGroups(tree);
-eq(rowsOf(groups, 'later'), ['d:later', 'c:later', 'a:later'], 'the deferrals return to their own group once the other states clear');
+groups = readGroups(root.render());
+eq(rowsOf(groups, 'pinned'), ['d:pinned', 'c:pinned', 'a:pinned'], 'the pins file back into the drawer once the other states clear, still in the runtime order');
 
 // With one row of every kind present, the panel's group order is the one the
-// plugin's own docs claim: waiting, unread, later, running.
-live.sessions = snapshot([session('a'), session('b'), session('c'), session('d')]);
-store.mark('a');
-store.mark('d');
+// plugin's own docs claim: waiting, unread, pinned, running.
+live.workspaces = workspaceSnapshot(['a', 'd']);
 live.status = statuses({ b: { completionUnread: true }, c: { running: true }, d: { pendingInteraction: { key: 'k', kind: 'question', sessionId: 'd' } } });
 root.flush();
 tree = root.render();
-eq(groupOrder(tree), ['waiting', 'unread', 'later', 'running'], 'the panel reads waiting, then unread, then later, then running');
-const laterRow = rowElement(tree, 'd');
-eq(laterRow.props.row.laterAt > 0, true, 'a deferred row carries the moment it was deferred');
+eq(groupOrder(tree), ['waiting', 'unread', 'pinned', 'running'], 'the panel reads waiting, then unread, then pinned, then running');
+eq(rowElement(tree, 'a').props.row.laterAt, undefined, 'a row carries no deferral timestamp any more');
 /** The mark slot one row draws, through the row component and the mark component. */
 const markSlotOf = (id) => {
   const row = rowElement(tree, id);
@@ -695,12 +747,13 @@ const marks = (id) => drawDeep(markSlotOf(id).props.children[0], 2);
 const markOf = (id) => [marks(id).props['data-state'], marks(id).props['data-appearance']];
 
 // Every state wears the platform's own vocabulary, the same one the Session list
-// draws: a deferral is the hollow pending step, a finished turn is done, a turn in
+// draws: a pin is the hollow pending step, a finished turn is done, a turn in
 // flight is the spinner, and something waiting on the user is attention.
+live.workspaces = workspaceSnapshot(['a', 'd']);
 live.status = statuses({ b: { completionUnread: true }, c: { running: true } });
 root.flush();
 tree = root.render();
-eq(markOf('d'), ['idle', 'step'], 'a deferral wears the platform hollow pending step');
+eq(markOf('a'), ['idle', 'step'], 'a pinned row wears the platform hollow pending step');
 eq(markOf('b'), ['done', 'dot'], 'a finished session wears the platform done state');
 eq(markOf('c'), ['ongoing', 'dot'], 'a running session wears the platform spinner, as the Session list does');
 
@@ -721,15 +774,16 @@ eq(markOf('a'), ['warning', 'dot'], 'a session waiting on you wears the platform
 
 // The same four rows in a composition whose artwork module lacks `StateDot`. Three
 // of them are the same dot in the same colour; the running one has to stay a
-// spinner, because motion is most of what separates it from the deferral's ring.
+// spinner, because motion is most of what separates a turn in flight from the
+// drawer's hollow ring.
 const bareDockPlugin = loadPlugin({ bareArtwork: true });
 const bareDockBooth = booth(bareDockPlugin, 'row marks, artwork missing');
 const bareLive = {
   sessions: snapshot([session('a'), session('b'), session('c'), session('d')]),
   status: statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true }, c: { running: true } }),
+  workspaces: workspaceSnapshot(['d']),
 };
-bareDockBooth.queue.mark('d');
-const bareTree = pressFab(dockRoot(bareDockBooth.dock, bareDockBooth.queue, bareLive));
+const bareTree = pressFab(dockRoot(bareDockBooth.dock, bareLive));
 const bareSlotOf = (id) => {
   const row = rowElement(bareTree, id);
   return drawDeep(createRoot(row.type, row.props).render().props.children[0], 1);
@@ -738,7 +792,7 @@ const bareMarkOf = (id) => drawDeep(bareSlotOf(id).props.children[0], 3);
 
 eq(bareMarkOf('a').props.className, 'dshSessionInbox_mark dshSessionInbox_markWait', 'without the primitive a waiting row keeps the shipped attention colour');
 eq(bareMarkOf('b').props.className, 'dshSessionInbox_mark dshSessionInbox_markUnread', 'without the primitive a finished row keeps the shipped done colour');
-eq(bareMarkOf('d').props.className, 'dshSessionInbox_mark dshSessionInbox_markLater', 'without the primitive a deferral keeps the shipped hollow step');
+eq(bareMarkOf('d').props.className, 'dshSessionInbox_mark dshSessionInbox_markPinned', 'without the primitive a pinned row keeps the shipped hollow step');
 const bareSpinner = bareMarkOf('c');
 eq(bareSpinner.type, 'svg', 'without the primitive a running row still draws a spinner rather than a second grey dot');
 eq([bareSpinner.props.width, bareSpinner.props.viewBox], [14, '0 0 24 24'], 'the fallback spinner repeats the shipped 14px edge and 24-unit box');
@@ -755,35 +809,36 @@ eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback sp
 // ---------------------------------------------------------------------------
 // 3b. The count: one number, one type.
 //
-// The number is the actionable backlog — waiting, finished, deferred — because a
-// turn in flight needs nothing from the user. Running is reported rather than
-// counted: it never becomes the number and never becomes the type the count
-// wears, so with nothing actionable there is no count at all. The panel's head,
-// the button's tooltip and its accessible name all read one sentence, so they are
-// checked together.
+// The number is the actionable backlog — waiting and finished — because a turn
+// in flight needs nothing from the user and a pinned Session was put aside by
+// their own hand. Running is reported after the number rather than counted in
+// it, and the drawer never joins it at all: it shows as a bare dot in the
+// number's place. The panel's head, the button's tooltip and its accessible name
+// all read one sentence, so they are checked together.
 // ---------------------------------------------------------------------------
 
 const signalBooth = booth(plugin, 'the count');
-const signalLive = { sessions: snapshot([]), status: statuses({}) };
-const signalRoot = dockRoot(signalBooth.dock, signalBooth.queue, signalLive);
+const signalLive = { sessions: snapshot([]), status: statuses({}), workspaces: workspaceSnapshot([]) };
+const signalRoot = dockRoot(signalBooth.dock, signalLive);
 const approval = (id) => ({ pendingInteraction: { key: 'k', kind: 'approval', sessionId: id } });
 const MANY = Array.from({ length: 100 }, (_, at) => 'many' + at);
 const HALF = Array.from({ length: 60 }, (_, at) => 'half' + at);
 const OTHERS = Array.from({ length: 60 }, (_, at) => 'other' + at);
+const HELD = Array.from({ length: 60 }, (_, at) => 'held' + at);
 const unreadAll = (ids) => Object.fromEntries(ids.map((id) => [id, { completionUnread: true }]));
 const waitingAll = (ids) => Object.fromEntries(ids.map((id) => [id, approval(id)]));
 
-/** One case: the rows, their statuses, the deferrals, and what each surface says. */
+/** One case: the rows, their statuses, the pins, and what each surface says. */
 function signalCase(entry) {
-  for (const id of Object.keys(signalBooth.queue.get())) signalBooth.queue.clear(id);
-  for (const id of entry.deferred) signalBooth.queue.mark(id);
   signalLive.sessions = snapshot(entry.rows.map((id) => session(id)));
   signalLive.status = statuses(entry.status);
+  signalLive.workspaces = workspaceSnapshot(entry.pinned);
   signalRoot.flush();
   const tree = openedTree(signalRoot);
   const fab = fabOf(tree);
   return {
     badge: badgeOf(tree),
+    dot: dotNode(tree) !== null,
     hint: hintOf(tree),
     label: fab.props['aria-label'],
     title: fab.props.title,
@@ -792,47 +847,62 @@ function signalCase(entry) {
 
 const SIGNALS = [
   {
-    what: 'a waiting session outranks a finished one, a deferral and two turns in flight',
-    rows: ['w', 'f', 'l', 'r1', 'r2'],
+    what: 'a waiting session outranks a finished one, a pinned one and two turns in flight',
+    rows: ['w', 'f', 'p', 'r1', 'r2'],
     status: { w: approval('w'), f: { completionUnread: true }, r1: { running: true }, r2: { running: true } },
-    deferred: ['l'],
-    badge: { text: '3', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
-    hint: '3 pending, 2 running',
-    label: 'title, 3 pending, 1 waiting, 1 unread, 1 later, 2 running',
+    pinned: ['p'],
+    badge: { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
+    dot: false,
+    hint: '2 pending, 2 running',
+    label: 'title, 2 pending, 1 waiting, 1 unread, 1 pinned, 2 running',
   },
   {
     what: 'a finished session takes the count once nothing waits',
     rows: ['f'],
     status: { f: { completionUnread: true } },
-    deferred: [],
+    pinned: [],
     badge: { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    dot: false,
     hint: '1 pending',
     label: 'title, 1 pending, 1 unread',
   },
   {
-    what: 'a deferral is the last actionable type, so it outranks a turn in flight',
-    rows: ['l', 'r'],
-    status: { r: { running: true } },
-    deferred: ['l'],
-    badge: { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountLater' },
-    hint: '1 pending, 1 running',
-    label: 'title, 1 pending, 1 later, 1 running',
+    what: 'a pinned session alone is held, not counted, so the button draws the drawer dot instead of a number',
+    rows: ['p'],
+    status: {},
+    pinned: ['p'],
+    badge: null,
+    dot: true,
+    hint: 'none',
+    label: 'title, 1 pinned',
   },
   {
-    what: 'turns in flight alone leave nothing to count, so there is no count at all',
+    what: 'the dot stands while a turn runs beside the drawer, which is reported and never counted',
+    rows: ['p', 'r'],
+    status: { r: { running: true } },
+    pinned: ['p'],
+    badge: null,
+    dot: true,
+    hint: 'none, 1 running',
+    label: 'title, 1 pinned, 1 running',
+  },
+  {
+    what: 'turns in flight alone leave nothing to count, so there is no count and no dot',
     rows: ['r1', 'r2', 'r3'],
     status: { r1: { running: true }, r2: { running: true }, r3: { running: true } },
-    deferred: [],
+    pinned: [],
     badge: null,
+    dot: false,
     hint: 'none, 3 running',
     label: 'title, 3 running',
   },
   {
-    what: 'nothing pending and nothing running leaves no count at all',
+    what: 'nothing pending, pinned or running leaves no count and no mark at all',
     rows: [],
     status: {},
-    deferred: [],
+    pinned: [],
     badge: null,
+    dot: false,
     hint: 'none',
     label: 'title',
   },
@@ -840,8 +910,9 @@ const SIGNALS = [
     what: 'the number is capped where it is drawn and where it is spoken',
     rows: MANY,
     status: unreadAll(MANY),
-    deferred: [],
+    pinned: [],
     badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 99+ unread',
   },
@@ -849,8 +920,9 @@ const SIGNALS = [
     what: 'the cap starts one past ninety-nine',
     rows: MANY.slice(0, 99),
     status: unreadAll(MANY.slice(0, 99)),
-    deferred: [],
+    pinned: [],
     badge: { text: '99', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    dot: false,
     hint: '99 pending',
     label: 'title, 99 pending, 99 unread',
   },
@@ -858,152 +930,152 @@ const SIGNALS = [
     what: 'a group stays under the cap while the two of them together are capped',
     rows: HALF.concat(OTHERS),
     status: Object.assign(waitingAll(HALF), unreadAll(OTHERS)),
-    deferred: [],
+    pinned: [],
     badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
+    dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 60 waiting, 60 unread',
+  },
+  {
+    what: 'the drawer never joins a capped number, however many rows it holds',
+    rows: MANY.concat(HELD),
+    status: unreadAll(MANY),
+    pinned: HELD,
+    badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    dot: false,
+    hint: '99+ pending',
+    label: 'title, 99+ pending, 99+ unread, 60 pinned',
   },
 ];
 
 for (const entry of SIGNALS) {
   const said = signalCase(entry);
   eq(said.badge, entry.badge, entry.what + ' — the count');
+  eq(said.dot, entry.dot, entry.what + ' — the corner mark');
   eq(said.hint, entry.hint, entry.what + ' — the panel head');
   eq(said.label, entry.label, entry.what + ' — the button name');
   eq(said.title, entry.label + ' · drag', entry.what + ' — the tooltip is the same sentence');
 }
 
 // ---------------------------------------------------------------------------
-// 4. Pruning follows the catalog's readiness.
+// 4. The drawer is derived and read-only: the catalog draws the rows, the
+// runtime owns the array, and this plugin owns nothing to prune.
 // ---------------------------------------------------------------------------
 
-const pruneBooth = booth(plugin, 'pruning');
-const pruneLive = { sessions: snapshot([session('keep')], 'pending'), status: statuses({}) };
-const pruneRoot = dockRoot(pruneBooth.dock, pruneBooth.queue, pruneLive);
-pruneBooth.queue.mark('gone');
-pruneRoot.flush();
-eq(Object.keys(pruneBooth.queue.get()), ['gone'], 'a catalog that has not answered yet prunes nothing');
-pruneLive.sessions = snapshot([session('keep')], 'ready');
-pruneRoot.flush();
-eq(Object.keys(pruneBooth.queue.get()), [], 'a ready catalog drops deferrals for deleted sessions');
+const goneBooth = booth(plugin, 'a pin outlives its catalog entry');
+const gonePins = ['keep', 'gone'];
+const goneLive = {
+  sessions: snapshot([session('keep'), session('gone')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot(gonePins),
+};
+const goneRoot = dockRoot(goneBooth.dock, goneLive);
+eq(rowsOf(readGroups(pressFab(goneRoot)), 'pinned'), ['keep:pinned', 'gone:pinned'], 'both pins draw while the catalog still carries them');
+goneLive.sessions = snapshot([session('keep')]);
+goneRoot.flush();
+eq(rowsOf(readGroups(goneRoot.render()), 'pinned'), ['keep:pinned'], 'a Session leaving the catalog takes its row out of the drawer');
+eq(goneLive.workspaces.pinnedSessionIds, ['keep', 'gone'], "and the runtime's own array is untouched, because there is no plugin-side copy to prune");
+ok(goneLive.workspaces.pinnedSessionIds === gonePins, 'the same array object comes back, never a rebuilt or trimmed one');
+eq(goneBooth.storage.touched, [], "nor is any of it written into a document of the plugin's own");
 
 // ---------------------------------------------------------------------------
-// 5. The removal rule: entering a session in the main view dequeues it.
+// 5. Opening a Session: the plugin reads the pin set and never writes it.
+//
+// What used to be the removal rule — entering a Session dropped it from the
+// plugin's own queue — is not a thing this plugin may do any more: pinning and
+// unpinning belong to the runtime's controls, so opening a Session says nothing
+// about whether it stays pinned.
 // ---------------------------------------------------------------------------
 
-const edge = booth(plugin, 'removal rule');
-// The page loads with the deferred session already on screen: the first main-view
-// observation only seeds the baseline, so a reload keeps the queue.
-const edgeLive = { sessions: snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]), status: statuses({}) };
-const edgeRoot = dockRoot(edge.dock, edge.queue, edgeLive);
-edge.queue.mark('a');
-edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), ['a'], 'a load that restores the deferred session keeps it queued');
+const edge = booth(plugin, 'opening a Session');
+const edgePins = ['a'];
+const edgeLive = {
+  sessions: snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot(edgePins),
+};
+const edgeRoot = dockRoot(edge.dock, edgeLive);
+/** The drawer's rows at this moment, with the card held open. */
+const edgeRows = () => rowsOf(readGroups(openedTree(edgeRoot)), 'pinned');
 
-// The rule is the main view, not the panel's own open path.
+eq(edgeRows(), ['a:pinned'], 'a load that restores the pinned Session on screen keeps it in the drawer');
 edgeLive.sessions = snapshot([session('a'), session('b', { retainedBy: { mainView: 1 } })]);
 edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), ['a'], 'another session taking the main view clears nothing');
-edgeLive.sessions = snapshot([session('a'), session('b')]);
-edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), ['a'], 'a catalog moment without a main view clears nothing');
-edgeLive.sessions = snapshot([session('a'), session('b', { retainedBy: { mainView: 1 } })]);
-edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), ['a'], 're-selecting the same session is not an entry');
+eq(edgeRows(), ['a:pinned'], 'another Session taking the main view clears nothing');
 edgeLive.sessions = snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]);
 edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), [], 'entering the deferred session dequeues it');
+eq(edgeRows(), ['a:pinned'], 'entering the pinned Session leaves the pin set alone');
 
-// The primary flow: the session is on screen, the user defers it there, and the
-// snapshots that follow are not a fresh entry, so the queue keeps it.
-const laterOnEdge = createRoot(edge.later.component, {
-  later: edge.queue,
-  sessionId: 'a',
-  t: (key) => key,
-  useSessions: (selector) => selector(edgeLive.sessions),
-});
-laterButtonOf(laterOnEdge.render()).props.onClick();
-eq(Object.keys(edge.queue.get()), ['a'], 'the composer control defers the session being read');
-edgeLive.sessions = snapshot([session('a', { retainedBy: { mainView: 1 }, updatedAt: 2000 }), session('b')]);
-edgeRoot.flush();
-eq(Object.keys(edge.queue.get()), ['a'], 'snapshots of the session being read do not dequeue it');
-
-// The panel row covers the one case the main-view rule cannot see: the deferred
-// session is already the on-screen one, so no main-view change follows the click.
-edge.queue.mark('a');
-edgeRoot.flush();
-const rowA = rowElement(pressFab(edgeRoot), 'a');
-ok(rowA !== undefined, 'a deferred session already on screen still renders as a panel row');
+// The panel's own path: the row asks the runtime to open the Session and the
+// card closes, and the pin set it was read from is not the plugin's to change.
+const rowA = rowElement(edgeRoot.render(), 'a');
+ok(rowA !== undefined, 'a pinned Session still renders as a panel row');
 rowA.props.onOpen('a');
-eq(Object.keys(edge.queue.get()), [], 'opening a deferred row clears it even without a main-view change');
-eq(edge.record.opened, ['a'], 'opening a row still opens the session');
+edgeRoot.flush();
+eq(edge.record.opened, ['a'], 'opening a row still opens the Session');
+eq(edgePins, ['a'], 'and leaves the pin set exactly as the runtime wrote it');
+ok(edgeLive.workspaces.pinnedSessionIds === edgePins, 'the very array the snapshot handed over is unchanged');
+eq(edge.record.gets, ['uiWorkspace'], 'the one host service the dock asks for is the one that opens a Session, so there is no pin writer for it to call');
+eq(rowsOf(readGroups(openedTree(edgeRoot)), 'pinned'), ['a:pinned'], 'the row is still there when the card is opened again');
 
 // ---------------------------------------------------------------------------
-// 6. The composer-row control.
+// 6. The corner mark: the drawer's dot, drawn only when there is no number.
+//
+// The number and the dot share one corner because they never mean the same
+// thing: a number is a backlog, and pinning a Session is the user's own
+// statement that it is not one. So the dot is drawn only in the number's
+// absence, and the button's name keeps listing every group either way.
 // ---------------------------------------------------------------------------
 
-const laterBooth = booth(plugin, 'composer control');
-const laterLive = { sessions: snapshot([session('a')]) };
-/** The composer seat's props for the current catalog: the queue plus the slot's own standard props. */
-function laterPropsFor(sessionId) {
-  return {
-    later: laterBooth.laterQueue,
-    sessionId,
-    t: (key) => key,
-    useSessions: (selector) => selector(laterLive.sessions),
-  };
-}
-const laterRoot = createRoot(laterBooth.later.component, laterPropsFor('a'));
+const markBooth = booth(plugin, 'the corner mark');
+const markLive = {
+  sessions: snapshot([session('p'), session('r')]),
+  status: statuses({ r: { running: true } }),
+  workspaces: workspaceSnapshot(['p']),
+};
+const markRoot = dockRoot(markBooth.dock, markLive);
 
-// The shipped bubble anchors the control, exactly as the controls beside it do.
-let bubble = laterRoot.render();
-eq(bubble.type === 'button', false, 'the control is anchored by a tooltip, not left to the native title');
-eq(bubble.props.label, 'laterAdd', 'the bubble carries the localized action name');
-eq(bubble.props.side, 'top', 'the bubble opens upward, the way the composer row does');
-eq(bubble.props.portal, undefined, 'the bubble stays in the composer card, which does not clip');
-let button = laterButtonOf(bubble);
-eq(button.type, 'button', 'the composer seat renders a button');
-eq(button.props.title, undefined, 'no native title competes with the shipped bubble');
-eq(button.props['aria-label'], 'laterAdd', 'an undeferred session offers to keep it for later');
-eq(button.props['aria-pressed'], 'false', 'the control reports its unpressed state');
-eq(button.props.className, 'dshSessionInbox_laterBtn', 'an unpressed control carries only the base class');
-// The glyph is a component element, so render it to see what it actually draws.
-const glyph = drawDeep(button.props.children[0]);
-eq(glyph.props['data-shipped'], 'clock', 'the clock is the shipped artwork, not an imitation');
-eq(glyph.props.width, 14, 'the shipped clock is asked for the composer row 14px size');
-button.props.onClick();
-laterRoot.flush();
-ok(laterBooth.laterQueue.get().a !== undefined, 'pressing the control defers the session');
-bubble = laterRoot.render();
-button = laterButtonOf(bubble);
-eq(bubble.props.label, 'laterRemove', 'a deferred session offers to leave the queue');
-eq(button.props['aria-pressed'], 'true', 'the control reports its pressed state');
-eq(button.props.className, 'dshSessionInbox_laterBtn dshSessionInbox_laterBtnOn', 'the pressed state is styled');
-button.props.onClick();
-laterRoot.flush();
-eq(Object.keys(laterBooth.laterQueue.get()), [], 'pressing it again clears the deferral');
+let markTree = markRoot.render();
+const dot = dotNode(markTree);
+ok(dot !== null, 'with nothing to count and a pin in the drawer the button draws a corner mark');
+eq(dot.type, 'span', 'the mark is the span the stylesheet names');
+eq(dot.props.className, 'dshSessionInbox_dockDot', 'the mark is not a count and carries no figure');
+eq(dot.props['aria-hidden'], 'true', 'the dot is decoration: the button keeps its own name');
+eq(textOf(dot), '', 'the dot draws no digits, unlike the count');
+const markFab = fabOf(markTree);
+eq(markFab.props['aria-label'], 'title, 1 pinned, 1 running', 'the name still lists every group, the drawer included');
+eq(markFab.props.title, 'title, 1 pinned, 1 running · drag', 'the tooltip is that same sentence');
 
-laterLive.sessions = snapshot([session('a', { blank: true })]);
-eq(createRoot(laterBooth.later.component, laterPropsFor('a')).render(), null, 'a blank session gets no control');
-laterLive.sessions = snapshot([session('a', { origin: 'subagent' })]);
-eq(createRoot(laterBooth.later.component, laterPropsFor('a')).render(), null, 'a subagent session gets no control');
+// The number takes the corner back: one corner holds one mark.
+markLive.sessions = snapshot([session('p'), session('f'), session('r')]);
+markLive.status = statuses({ f: { completionUnread: true }, r: { running: true } });
+markTree = markRoot.render();
+eq(dotNode(markTree), null, 'a number in the corner leaves no dot beside it');
+eq(badgeOf(markTree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the number is what that corner holds');
 
-// A composition whose artwork module lacks the clock and the bubble still gets a
-// working control: the fallback repeats the shipped drawing rather than inventing
-// a second look.
-const bareBooth = booth(loadPlugin({ bareArtwork: true }), 'composer control, artwork missing');
-bareBooth.laterQueue.mark('a');
-laterLive.sessions = snapshot([session('a')]);
-const bareButton = laterButtonOf(createRoot(bareBooth.later.component, {
-  later: bareBooth.laterQueue,
-  sessionId: 'a',
-  t: (key) => key,
-  useSessions: (selector) => selector(laterLive.sessions),
-}).render());
-eq(bareButton.props.title, 'laterRemove', 'without the bubble the control falls back to a native title');
-const fallbackGlyph = drawDeep(bareButton.props.children[0]);
-eq(fallbackGlyph.type, 'svg', 'without the shipped clock the control draws its own');
-eq([fallbackGlyph.props.viewBox, fallbackGlyph.props.strokeWidth], ['0 0 16 16', 1], 'the fallback repeats the shipped 16-unit, 1px-stroke drawing');
+// And it hands the corner back the moment the last counted row clears.
+markLive.status = statuses({ r: { running: true } });
+markTree = markRoot.render();
+eq(badgeOf(markTree), null, 'the last counted row clearing takes the number away');
+ok(dotNode(markTree) !== null, "and the drawer's dot takes the corner back, without a reload");
+
+// Nothing counted and nothing pinned leaves the corner bare. The catalog keeps the
+// pinned Session in it, so the two checks below turn on the snapshot alone.
+markLive.sessions = snapshot([session('p'), session('r')]);
+markLive.workspaces = workspaceSnapshot([]);
+markTree = markRoot.render();
+eq([badgeOf(markTree), dotNode(markTree)], [null, null], 'nothing to count and nothing pinned leaves the corner bare');
+
+// An unanswered snapshot is not an empty drawer, but it is not a reason to guess
+// either: the button says nothing about a pin set it cannot read. A dead stream is
+// the other case — what it carries was confirmed before it died, so the dot stays.
+markLive.workspaces = workspaceSnapshot(['p'], { phase: 'pending' });
+markTree = markRoot.render();
+eq(dotNode(markTree), null, 'a snapshot that has not answered draws no dot');
+markLive.workspaces = workspaceSnapshot(['p'], { state: 'error' });
+markTree = markRoot.render();
+ok(dotNode(markTree) !== null, 'a dead stream keeps drawing the drawer the host already confirmed');
+eq(badgeOf(markTree), null, 'and there is still nothing to count');
 
 // ---------------------------------------------------------------------------
 // 7. Placement: the card is measured, and clamped into the window.
@@ -1013,7 +1085,11 @@ eq([fallbackGlyph.props.viewBox, fallbackGlyph.props.strokeWidth], ['0 0 16 16',
 // not whichever stub an earlier booth left installed.
 const placePlugin = loadPlugin();
 const placeBooth = booth(placePlugin, 'panel placement');
-const placeLive = { sessions: snapshot([session('a')]), status: statuses({ a: { completionUnread: true } }) };
+const placeLive = {
+  sessions: snapshot([session('a')]),
+  status: statuses({ a: { completionUnread: true } }),
+  workspaces: workspaceSnapshot([]),
+};
 /** The button at the default bottom-right corner of a 1280×800 window. */
 const BUTTON = { left: 1216, top: 736, width: 44, height: 44 };
 const WIDE = { width: 1280, height: 800 };
@@ -1022,7 +1098,7 @@ const WIDE = { width: 1280, height: 800 };
 function placedCorner(viewport, boxTable) {
   useViewport(viewport.width, viewport.height);
   useBoxes(boxTable);
-  return panelCorner(pressFab(dockRoot(placeBooth.dock, placeBooth.queue, placeLive)));
+  return panelCorner(pressFab(dockRoot(placeBooth.dock, placeLive)));
 }
 
 const CARD = { left: 0, top: 0, width: 300, height: 260 };
@@ -1033,7 +1109,7 @@ const cardAt = (width, height) => ({ left: 0, top: 0, width: width, height: heig
 // value is a starting point rather than something a user ever sees.
 useViewport(WIDE.width, WIDE.height);
 useBoxes();
-eq(panelCorner(pressFab(dockRoot(placeBooth.dock, placeBooth.queue, placeLive))),
+eq(panelCorner(pressFab(dockRoot(placeBooth.dock, placeLive))),
   { right: '0px', bottom: 'calc(100% + 10px)' }, 'an unmeasured card still has a corner to sit in');
 
 eq(placedCorner(WIDE, { dshSessionInbox_dock: BUTTON, dshSessionInbox_panel: CARD }),
@@ -1066,7 +1142,7 @@ eq(placedCorner({ width: 1280, height: 300 }, {
 
 // Two things invalidate a corner: the card growing a row, and the window being
 // resized. Both are watched while the card is open, and neither outlives it.
-const watched = dockRoot(placeBooth.dock, placeBooth.queue, placeLive);
+const watched = dockRoot(placeBooth.dock, placeLive);
 const resizeWatchers = () => placePlugin.listeners.filter((entry) => entry.type === 'resize').length;
 useViewport(WIDE.width, WIDE.height);
 useBoxes({ dshSessionInbox_dock: BUTTON, dshSessionInbox_panel: CARD });

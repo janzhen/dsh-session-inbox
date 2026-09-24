@@ -7,7 +7,7 @@
   "icon": "./icon.svg",
   "meta": {
     "title": "Session Inbox",
-    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished, sessions still running, and sessions you deferred with the Later control in the composer tool row."
+    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished unread, the sessions you pinned, and sessions still running."
   },
   "exports": {
     ".": "./index.js",
@@ -28,9 +28,9 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-primitives"
       ]
     }

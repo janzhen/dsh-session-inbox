@@ -1,21 +1,20 @@
 /**
  * Session inbox — a draggable floating button at the bottom-right of the frame.
  *
- * Two seats make one feature. The root-scoped `shell.overlay` occupant draws
- * the button and the panel; the Session-scoped `conversation.input.right`
- * occupant draws the single control that defers the Session being read, in the
- * composer's tool row beside the model selector. All read-only data comes from
- * the standard props those scopes already carry: `useSessions` for the catalog
- * rows and `useSessionStatus` for the per-session facts (`running`,
- * `pendingInteraction`, `completionUnread`).
+ * One seat: the root-scoped `shell.overlay` occupant draws the button and the
+ * panel. All read-only data comes from the standard props that scope already
+ * carries — `useSessions` for the catalog rows, `useSessionStatus` for the
+ * per-session facts (`running`, `pendingInteraction`, `completionUnread`), and
+ * `useWorkspaces` for the runtime's pin set.
  *
  * Those runtime facts cover every attention state except one: the moment a
  * Session is looked at, its completion-unread flag clears, so a Session read but
- * not yet handled vanishes. The deferred queue fills exactly that gap. It is
- * owned by this package rather than the runtime's flag, because that flag is
- * private, is cleared for whichever Session is on screen, and never survives a
- * reload. Its one removal rule is copied from the runtime: entering a Session in
- * the main view takes it out of the queue, whichever surface opened it.
+ * not yet handled vanishes. The drawer the inbox shows in that gap is the
+ * runtime's own pin set — the one durable, user-controlled, per-Session fact
+ * that already exists, kept on the host beside the sidebar's own pin control.
+ * This package only reads it: pinning and unpinning belong to the runtime's
+ * controls, so the inbox can neither add a mark nor take one away, and this
+ * package keeps no state of its own that could go stale.
  *
  * Layout notes: the overlay layer is `position:absolute; inset:0` with
  * `pointer-events:none`, and each direct occupant re-enables pointer events.
@@ -35,8 +34,6 @@ window.__ModuleLoader__.load({
     const React = require('react');
 
     const DOCK_ID = 'session-inbox';
-    /** Cell key of the composer-row defer control that fills the dock's queue. */
-    const LATER_ID = 'session-inbox.later';
     const NS = 'sessionInbox';
     /**
      * The card's inset from the viewport edge, paired with the `32px` the
@@ -46,14 +43,6 @@ window.__ModuleLoader__.load({
     /** Space between the button and the card it opens. */
     const PANEL_GAP = 10;
     const DRAG_THRESHOLD = 4;
-    /**
-     * Browser-local storage key of the deferred queue: one JSON object mapping a
-     * Session identity to the moment it was deferred. Deliberately not the
-     * runtime's completion-unread flag — see the module doc above.
-     */
-    const LATER_KEY = 'dsh.session-inbox.later.v1';
-    /** Bound on remembered deferrals, so one bad document cannot grow without limit. */
-    const LATER_MAX = 200;
     /**
      * Mark colour when the OS (and therefore the notification surface) is light.
      * Frozen copy of the light theme's `--dsw-alias-label-primary`
@@ -72,10 +61,10 @@ window.__ModuleLoader__.load({
 /* The one place a state's colour is named. The panel's row marks and the count
    both read these, so one state cannot come out two colours in one panel. The ink
    is frozen rather than taken from a theme token: the waiting and finished fills
-   are the same hex in both schemes and the deferral's is a mid grey in either, so
-   a token that flips with the scheme would leave the digits near 2:1 in one of
-   them, while this one clears 5:1 on all three. */
-.dshSessionInbox_dock { position: fixed; z-index: 40; --dshSessionInbox-wait: var(--dsw-alias-state-warn-primary); --dshSessionInbox-unread: var(--dsw-alias-state-success-primary); --dshSessionInbox-later: var(--dsw-alias-label-tertiary); --dshSessionInbox-ink: #0f1115; }
+   are the same hex in both schemes and the drawer's is a mid grey in either, so a
+   token that flips with the scheme would leave the digits near 2:1 in one of them,
+   while this one clears 5:1 on all three. */
+.dshSessionInbox_dock { position: fixed; z-index: 40; --dshSessionInbox-wait: var(--dsw-alias-state-warn-primary); --dshSessionInbox-unread: var(--dsw-alias-state-success-primary); --dshSessionInbox-pinned: var(--dsw-alias-label-tertiary); --dshSessionInbox-ink: #0f1115; }
 .dshSessionInbox_backdrop { position: fixed; inset: 0; z-index: 1; background: transparent; }
 .dshSessionInbox_fab { position: relative; z-index: 3; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 100px; background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); --dsw-elevation-stroke-color: var(--dsw-alias-border-l3); box-shadow: var(--dsw-elevation-panel, 0 4px 16px rgba(0,0,0,.24)); cursor: grab; touch-action: none; }
 .dshSessionInbox_fab:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-2)); }
@@ -83,19 +72,25 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_fabOpen { --dsw-elevation-stroke-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .dshSessionInbox_fabDragging { cursor: grabbing; }
 /* The count wears the type it counts: amber while something waits on the user,
-   green once a turn finished, the neutral step for a deferral. It is the same
-   vocabulary the panel's row marks speak, so the colour of the count and the
-   colour of the row it is counting are one statement. */
+   green once a turn finished. It is the same vocabulary the panel's row marks
+   speak, so the colour of the count and the colour of the row it is counting are
+   one statement. */
 .dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
 /* One rule per type the count can wear, each naming the colour the whole panel
    already gave that state. The class is this base name plus the row state with its
    first letter up — the very convention countClassOf builds, which is what keeps
-   the script from needing a second list of states. A turn in flight has no rule
-   here and no class: while nothing is actionable there is no number to draw, so
-   there is no count at all. */
+   the script from needing a second list of states. Nothing else has a rule here: a
+   turn in flight is reported without being counted, and the pinned drawer is not a
+   backlog at all, so neither is ever a number. */
 .dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
-.dshSessionInbox_dockCountLater { background: var(--dshSessionInbox-later); }
+/* The drawer's own mark, and the only thing the button says about a pin: one small
+   grey dot in the count's corner with no digits in it. It sits where the number
+   sits and never beside it, because the two never mean the same thing — a number
+   is a backlog, and pinning is precisely the act of deciding a Session is not one.
+   A number in the corner already says "open me", so the dot is drawn only when
+   there is no number to draw. */
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dshSessionInbox-pinned); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
@@ -120,14 +115,15 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .dshSessionInbox_markWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_markUnread { background: var(--dshSessionInbox-unread); }
-.dshSessionInbox_markLater { background: transparent; border: 1.5px solid var(--dshSessionInbox-later); }
+.dshSessionInbox_markPinned { background: transparent; border: 1.5px solid var(--dshSessionInbox-pinned); }
 /* The catch-all for a row state this build does not know, which no group produces
    today: a neutral disc is the honest thing to draw when nothing else fits. */
 .dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }
 /* The running mark's own spinner, for a composition whose artwork module lacks
    StateDot. It repeats that primitive's ongoing drawing — the same 24-unit
    geometry, 1.5s period and dash cycle — because a solid dot here would read as
-   "deferred", not "in flight". The reduced-motion stop is the primitive's too. */
+   the drawer's hollow step, not as a turn in flight. The reduced-motion stop is
+   the primitive's too. */
 .dshSessionInbox_spinner { flex: none; color: var(--dsw-alias-label-tertiary); }
 .dshSessionInbox_spinnerMotion { transform-origin: center; animation: dshSessionInboxSpin 1.5s linear infinite; }
 .dshSessionInbox_spinnerTrack { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: 0.25; }
@@ -146,11 +142,6 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_meta { font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_empty { padding: 16px 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
-.dshSessionInbox_laterBtn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: .5px solid transparent; border-radius: 14px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
-.dshSessionInbox_laterBtn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.dshSessionInbox_laterBtn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-.dshSessionInbox_laterBtnOn { border-color: var(--dsw-alias-border-l4); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.dshSessionInbox_laterBtnOn:hover { background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)); }
 `;
 
     const ZH = {
@@ -162,9 +153,7 @@ window.__ModuleLoader__.load({
       waitPlan: '计划待确认',
       unread: '已完成',
       running: '运行中',
-      later: '稍后',
-      laterAdd: '稍后处理',
-      laterRemove: '移出稍后',
+      pinned: '置顶',
       close: '关闭收件箱',
       empty: '所有会话都处理完了。',
       drag: '可拖动',
@@ -183,9 +172,7 @@ window.__ModuleLoader__.load({
       waitPlan: 'Plan review',
       unread: 'Finished',
       running: 'Running',
-      later: 'Later',
-      laterAdd: 'Keep for later',
-      laterRemove: 'Remove from Later',
+      pinned: 'Pinned',
       close: 'Close inbox',
       empty: 'Everything is handled.',
       drag: 'draggable',
@@ -280,8 +267,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The shipped artwork module, resolved once. Both seats draw platform artwork
-     * from it, so their geometry and stroke match the controls beside them by
+     * The shipped artwork module, resolved once. The dock draws platform artwork
+     * from it, so its geometry and stroke match the controls beside it by
      * construction rather than by imitation. Resolution failure is cached too:
      * one lookup, and every caller degrades to its own drawing.
      * @returns the module, or null when it cannot be resolved.
@@ -308,142 +295,6 @@ window.__ModuleLoader__.load({
       if (module === null) return undefined;
       const value = module[name];
       return typeof value === 'function' ? value : undefined;
-    }
-
-    /**
-     * Read the deferred queue out of browser storage as a plain identity →
-     * deferral-time map. Every failure mode (no storage at all, a document some
-     * other program wrote, wrong value types, an over-long list) degrades to
-     * "nothing deferred" instead of throwing into a render.
-     * @returns the validated map, never null.
-     */
-    function readLater() {
-      const out = {};
-      try {
-        if (typeof localStorage === 'undefined') return out;
-        const raw = localStorage.getItem(LATER_KEY);
-        if (raw === null || raw === '') return out;
-        const parsed = JSON.parse(raw);
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
-        const ids = Object.keys(parsed);
-        for (let i = 0; i < ids.length && i < LATER_MAX; i += 1) {
-          const at = parsed[ids[i]];
-          if (typeof at === 'number' && at > 0) out[ids[i]] = at;
-        }
-      } catch (error) {
-        // a refused or unreadable document is an empty queue, never a crash
-      }
-      return out;
-    }
-
-    /** Persist one queue snapshot; a refused write leaves the in-memory queue authoritative. */
-    function writeLater(map) {
-      try {
-        if (typeof localStorage === 'undefined') return;
-        localStorage.setItem(LATER_KEY, JSON.stringify(map));
-      } catch (error) {
-        // private mode or a full quota: the queue stays page-local
-      }
-    }
-
-    /** Whether two queue snapshots hold the same identities at the same deferral times. */
-    function sameLater(left, right) {
-      const ids = Object.keys(left);
-      if (ids.length !== Object.keys(right).length) return false;
-      for (let i = 0; i < ids.length; i += 1) {
-        if (right[ids[i]] !== left[ids[i]]) return false;
-      }
-      return true;
-    }
-
-    /**
-     * The deferred queue shared by the inbox panel and the composer-row control.
-     * Both seats register under one `apply`, so the instance is the page's single
-     * truth: a mark made in the composer shows up in the panel without either side
-     * knowing about the other. `get()` keeps object identity between changes, so a
-     * React subscriber re-renders only on an actual queue change.
-     * @returns the queue surface both seats hold.
-     */
-    function createLaterStore() {
-      let value = readLater();
-      const listeners = new Set();
-      const publish = (next) => {
-        value = next;
-        writeLater(next);
-        listeners.forEach((listener) => {
-          listener();
-        });
-      };
-      return {
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => {
-            listeners.delete(listener);
-          };
-        },
-        get() {
-          return value;
-        },
-        /** Defer one Session; a Session already deferred keeps its original moment. */
-        mark(id) {
-          const key = String(id);
-          if (value[key] !== undefined) return;
-          const next = Object.assign({}, value);
-          next[key] = Date.now();
-          publish(next);
-        },
-        /** Take one Session out of the queue, whether it was handled or deferred by mistake. */
-        clear(id) {
-          const key = String(id);
-          if (value[key] === undefined) return;
-          const next = Object.assign({}, value);
-          delete next[key];
-          publish(next);
-        },
-        /**
-         * Forget identities a ready catalog no longer lists, so deleted Sessions
-         * do not accumulate. A catalog that is absent or still loading is left
-         * alone: its silence is not evidence of deletion.
-         */
-        prune(byId) {
-          if (byId === undefined || byId === null) return;
-          const ids = Object.keys(value);
-          let next;
-          for (let i = 0; i < ids.length; i += 1) {
-            if (Object.prototype.hasOwnProperty.call(byId, ids[i]) === true) continue;
-            if (next === undefined) next = Object.assign({}, value);
-            delete next[ids[i]];
-          }
-          if (next !== undefined) publish(next);
-        },
-        /** Adopt another tab's write to the same document. */
-        reload() {
-          const next = readLater();
-          if (sameLater(value, next) === true) return;
-          value = next;
-          listeners.forEach((listener) => {
-            listener();
-          });
-        },
-      };
-    }
-
-    /**
-     * Subscribe one component to the deferred queue.
-     * @param store - the queue both seats share.
-     * @returns the current queue map, re-rendering the caller on every change.
-     */
-    function useLater(store) {
-      const pair = React.useState(() => store.get());
-      const setValue = pair[1];
-      React.useEffect(() => {
-        const sync = () => setValue(store.get());
-        const off = store.subscribe(sync);
-        // A mark landing between the render and this effect must not be missed.
-        sync();
-        return off;
-      }, [store]);
-      return pair[0];
     }
 
     /** Whether this page is the focused window, i.e. whether the user is looking at it. */
@@ -551,21 +402,26 @@ window.__ModuleLoader__.load({
 
     /**
      * The four attention states in the order the user acts on them: something
-     * asking a question, then a turn that finished unread, then what the user put
-     * off, and last a turn still in flight — which asks nothing of them at all.
-     * Each entry is a group key `buildGroups` returns, the row state that group
-     * holds, and whether it still asks something of the user.
+     * asking a question, then a turn that finished unread, then the drawer the
+     * user filled themselves, and last a turn still in flight — which asks
+     * nothing of them at all.
      *
-     * This is the only place the two are paired, and the only place their order is
-     * decided: the panel renders its groups in it, the count takes the first
-     * non-empty one as the type it shows, and `buildGroups` files each row by it.
-     * Nothing else may restate a precedence.
+     * Each entry is a group key `buildGroups` returns, the row state that group
+     * holds, and the part that group plays in what the button says. `counted`
+     * joins the number. `held` is the drawer the number must never claim, because
+     * pinning a Session is the user's own statement that it is not asking anything
+     * yet. `tail` is reported after the number without joining it.
+     *
+     * This is the only place the three are paired, and the only place their order
+     * is decided: the panel renders its groups in it, the count takes the first
+     * non-empty counted group as the type it shows, and `buildGroups` files each
+     * row by it. Nothing else may restate a precedence.
      */
     const TYPE_ORDER = [
-      ['waiting', 'wait', true],
-      ['unread', 'unread', true],
-      ['later', 'later', true],
-      ['running', 'run', false],
+      ['waiting', 'wait', 'counted'],
+      ['unread', 'unread', 'counted'],
+      ['pinned', 'pinned', 'held'],
+      ['running', 'run', 'tail'],
     ];
 
     /** The group a row state files under, read off `TYPE_ORDER` rather than restated. */
@@ -574,8 +430,8 @@ window.__ModuleLoader__.load({
     /**
      * The class one count wears for the type it is showing: the base name plus the
      * row state with its first letter up. The stylesheet spells out the same
-     * convention where it declares the three variants, and that pair is what keeps
-     * the script from needing a second list of states.
+     * convention where it declares its variants, and that pair is what keeps the
+     * script from needing a second list of states.
      */
     function countClassOf(state) {
       return 'dshSessionInbox_dockCount' + state.charAt(0).toUpperCase() + state.slice(1);
@@ -584,43 +440,46 @@ window.__ModuleLoader__.load({
     /**
      * Everything one catalog moment has to say about the count, in one voice.
      *
-     * The number is the actionable backlog — what the user still has to answer,
-     * read, or pick back up. A turn in flight asks nothing of them, so it never
-     * enters the number and never becomes the count's type: it is reported, not
-     * counted. One cap covers every figure, so the number drawn on the button and
-     * the number spoken with it are always the same scale.
+     * The number is the backlog — what the user still has to answer or read. Two
+     * things stay outside it on purpose: a turn in flight asks nothing of them, and
+     * a pinned Session was put aside by their own hand, so it is not asking
+     * anything yet either. The first is still reported after the number; the second
+     * is only ever a dot in the corner, and only while no number is drawn there. One cap covers every figure, so the
+     * number drawn on the button and the number spoken with it are the same scale.
      * @param groups - the four groups `buildGroups` returns.
      * @param t - the bound dictionary of this seat's namespace.
-     * @returns `state`, the type the count wears, or null when nothing is
-     *   actionable and there is no count at all; `count`, the figure it draws,
-     *   null on that same condition; `hint`, the panel's own head line; and
+     * @returns `state`, the type the count wears, or null when nothing is counted
+     *   and there is no count at all; `count`, the figure it draws, null on that
+     *   same condition; `held`, whether the pinned drawer has rows in it, which is
+     *   what the button draws its dot for; `hint`, the panel's own head line; and
      *   `sentence`, the words the button is named with, or null when there is
      *   nothing at all to report.
      */
     function countSentence(groups, t) {
-      const stated = TYPE_ORDER.map(([group, state, actionable]) => ({
+      const stated = TYPE_ORDER.map(([group, state, role]) => ({
         group: group,
         state: state,
-        actionable: actionable === true,
+        role: role,
         size: groups[group].length,
       }));
-      const backlog = stated.filter((entry) => entry.actionable === true);
-      const flight = stated.filter((entry) => entry.actionable === false);
+      const backlog = stated.filter((entry) => entry.role === 'counted');
+      const tail = stated.find((entry) => entry.role === 'tail');
+      const held = stated.find((entry) => entry.role === 'held');
       const shown = stated.filter((entry) => entry.size > 0);
       const capped = (value) => (value > 99 ? '99+' : String(value));
       const describe = (entry) => capped(entry.size) + ' ' + t(entry.group);
       const pending = backlog.reduce((sum, entry) => sum + entry.size, 0);
       const dominant = backlog.find((entry) => entry.size > 0);
-      const running = flight.find((entry) => entry.size > 0);
       const count = capped(pending);
       const head = pending > 0 ? count + ' ' + t('pending') : t('none');
       const owed = dominant !== undefined;
       return {
         state: owed ? dominant.state : null,
         count: owed ? count : null,
+        held: held !== undefined && held.size > 0,
         // The panel's head stops at the running tail: the group headings right
         // below it already count every other type.
-        hint: running === undefined ? head : head + ', ' + describe(running),
+        hint: tail === undefined || tail.size === 0 ? head : head + ', ' + describe(tail),
         // The button lists them all, and drops the "nothing pending" head when
         // running is all there is, because a zero is no news.
         sentence: shown.length === 0 ? null : (pending > 0 ? [head] : []).concat(shown.map(describe)).join(', '),
@@ -630,17 +489,27 @@ window.__ModuleLoader__.load({
     /**
      * Split the session catalog into the attention groups this dock shows.
      *
-     * Precedence is deliberate: a deferred Session that is asking something right
+     * Precedence is deliberate: a pinned Session that is asking something right
      * now, finished unread, or running again belongs to that group instead, so one
      * Session is never listed twice and nothing actionable hides inside the
-     * deferral bucket. The deferral therefore only has to surface the rows that
-     * would otherwise stay hidden — which is exactly the Session a user read and
-     * has not handled yet.
-     * @param later - deferred queue map; absent entries simply never defer.
+     * drawer. The drawer therefore only has to surface the rows that would
+     * otherwise stay hidden — which is exactly the Session a user read and has not
+     * handled yet.
+     * @param pinned - the runtime's pin set in pin order, or null while the
+     *   workspace snapshot cannot answer at all; it never files anything then.
      */
-    function buildGroups(sessions, status, later) {
+    function buildGroups(sessions, status, pinned) {
       const buckets = {};
       for (let i = 0; i < TYPE_ORDER.length; i += 1) buckets[TYPE_ORDER[i][0]] = [];
+      const order = new Map();
+      if (Array.isArray(pinned)) {
+        for (let i = 0; i < pinned.length; i += 1) {
+          const pin = String(pinned[i]);
+          // Repeats are not a thing the runtime writes; first-wins costs nothing
+          // and keeps the sort below total.
+          if (order.has(pin) !== true) order.set(pin, i);
+        }
+      }
       const ids = sessions === undefined || sessions === null ? undefined : sessions.ids;
       const byId = sessions === undefined || sessions === null ? undefined : sessions.byId;
       if (Array.isArray(ids) && byId !== undefined && byId !== null) {
@@ -657,18 +526,16 @@ window.__ModuleLoader__.load({
           const isRunning = state !== undefined && typeof state.running === 'boolean'
             ? state.running === true
             : summary.running === true;
-          const deferredAt = later === undefined || later === null ? undefined : later[id];
-          const isDeferred = typeof deferredAt === 'number' && deferredAt > 0;
+          const isPinned = order.has(String(id));
           const row = {
             id: id,
             title: rowTitle(summary),
             where: baseName(summary.cwd),
             at: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
-            laterAt: isDeferred === true ? deferredAt : 0,
             main: isMainView(summary),
             pendingKind: isPending && typeof pending.kind === 'string' ? pending.kind : '',
             detail: isPending ? pendingDetail(pending) : '',
-            state: isPending ? 'wait' : isUnread ? 'unread' : isRunning ? 'run' : isDeferred === true ? 'later' : 'idle',
+            state: isPending ? 'wait' : isUnread ? 'unread' : isRunning ? 'run' : isPinned === true ? 'pinned' : 'idle',
           };
           const bucket = buckets[GROUP_OF_STATE.get(row.state)];
           if (bucket !== undefined) bucket.push(row);
@@ -678,10 +545,38 @@ window.__ModuleLoader__.load({
       buckets.waiting.sort(newest);
       buckets.unread.sort(newest);
       buckets.running.sort(newest);
-      // Deferrals read as a queue of their own: the most recently deferred first,
-      // rather than by whenever the Session itself last changed.
-      buckets.later.sort(function (left, right) { return right.laterAt - left.laterAt; });
-      return { waiting: buckets.waiting, later: buckets.later, unread: buckets.unread, running: buckets.running };
+      // The drawer reads in the runtime's own order — most recently pinned first —
+      // rather than by whenever each Session last changed.
+      buckets.pinned.sort(function (left, right) {
+        return order.get(String(left.id)) - order.get(String(right.id));
+      });
+      return { waiting: buckets.waiting, pinned: buckets.pinned, unread: buckets.unread, running: buckets.running };
+    }
+
+    /**
+     * The runtime's pin set as this dock reads it: the identities in pin order, most
+     * recently pinned first, or null while no baseline has answered yet.
+     *
+     * `phase` is the only thing that can tell "nothing is pinned" from "not known
+     * yet": before the first baseline the model starts that array empty, and an empty
+     * array is exactly what an empty pin set looks like. `state` decides nothing here
+     * — a reconnect, and even a dead stream, leave the last Host-confirmed set in
+     * place, so a reader should keep drawing it rather than blink out.
+     *
+     * What the dock draws comes out the same either way, since an empty drawer draws
+     * nothing; the null is not a loading state, it is this reader refusing to hand a
+     * placeholder on as an answer.
+     *
+     * The selector hands back the snapshot's own array, so a subscriber re-renders
+     * on a real change to the set and not on every workspace notification.
+     * @param snapshot - the workspace snapshot the root hook hands over.
+     * @returns the identities to file as pinned, or null when none has arrived.
+     */
+    function selectPinned(snapshot) {
+      if (snapshot === undefined || snapshot === null) return null;
+      if (snapshot.phase !== 'ready') return null;
+      const ids = snapshot.pinnedSessionIds;
+      return Array.isArray(ids) ? ids : null;
     }
 
     return {
@@ -692,16 +587,10 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS);
 
         /**
-         * The page's single deferred queue, shared by both seats registered below.
-         * Owned here rather than by a component so the composer control and the
-         * panel observe the same instance.
-         */
-        const laterStore = createLaterStore();
-
-        /**
-         * The dock's rules live in one sheet inserted at the document, not in a
-         * React child of the dock: the composer control renders in another tree and
-         * must be styled just as well.
+         * The dock's rules live in one sheet inserted at the document rather than in
+         * a React child of the dock, so they are installed once for the plugin's
+         * whole lifetime and leave with it, whatever the overlay does with the
+         * dock's own tree.
          */
         ctx.effect(() => {
           if (typeof document === 'undefined' || typeof document.createElement !== 'function') return () => {};
@@ -715,30 +604,15 @@ window.__ModuleLoader__.load({
           };
         }, 'session-inbox: stylesheet');
 
-        /** Another tab writing the same document replaces this page's queue. */
-        ctx.effect(() => {
-          if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {};
-          const onStorage = (event) => {
-            if (event.key === null || event.key === LATER_KEY) laterStore.reload();
-          };
-          window.addEventListener('storage', onStorage);
-          return () => {
-            window.removeEventListener('storage', onStorage);
-          };
-        }, 'session-inbox: deferred queue across tabs');
-
         /** Drag bookkeeping for the single dock instance; null while not dragging. */
         let drag = null;
 
         /**
-         * Open one Session in the main view. Opening is also the deferred queue's
-         * exit, matching the runtime's own completion-unread rule: the Session
-         * becoming the main view clears it. This handles the one case that rule
-         * cannot see — the Session is already the on-screen one, so no main-view
-         * change follows the click.
+         * Open one Session in the main view. Nothing here touches the drawer: the
+         * pin set belongs to the runtime, and only the runtime's own controls change
+         * it, so opening a Session says nothing about whether it stays pinned.
          */
         const openSession = (sessionId) => {
-          laterStore.clear(sessionId);
           const uiWorkspace = ctx.get('uiWorkspace');
           if (uiWorkspace !== undefined && uiWorkspace !== null) uiWorkspace.openSession(sessionId);
         };
@@ -838,26 +712,25 @@ window.__ModuleLoader__.load({
          * One row's state mark, on the platform's own state vocabulary: the shipped
          * `StateDot` carries the same meanings the Session list uses — amber while
          * something waits on the user, a spinner while a turn runs, green when a
-         * turn finished unread. A deferral is neither finished nor in flight, so it
-         * wears the primitive's hollow pending step. Everything below is only for a
-         * composition whose artwork module lacks the primitive, and it repeats the
-         * shipped drawing rather than inventing a second look: the same colours and
-         * shapes, and `SpinnerGlyph` keeps the motion too.
+         * turn finished unread. A pinned Session is neither finished nor in flight,
+         * so it wears the primitive's hollow pending step. Everything below is only
+         * for a composition whose artwork module lacks the primitive, and it repeats
+         * the shipped drawing rather than inventing a second look: the same colours
+         * and shapes, and `SpinnerGlyph` keeps the motion too.
          */
         const ROW_MARK = {
           wait: { state: 'warning', appearance: 'dot' },
           unread: { state: 'done', appearance: 'dot' },
           run: { state: 'ongoing', appearance: 'dot' },
-          later: { state: 'idle', appearance: 'step' },
+          pinned: { state: 'idle', appearance: 'step' },
         };
 
         /**
          * The running mark's own spinner. The primitive's ongoing state is the one
          * mark that is not a dot, and motion is most of what says so: a solid disc in
-         * its place would read as "deferred", which the row already has a mark for.
-         * So this repeats the shipped drawing — the same 24-unit ring, 2-unit stroke
-         * and 1.5s period, at the same 14px edge — the way `ClockGlyph` repeats the
-         * shipped clock.
+         * its place would read as the drawer's own pending step, which the row
+         * already has a mark for. So this repeats the shipped drawing — the same
+         * 24-unit ring, 2-unit stroke and 1.5s period, at the same 14px edge.
          */
         function SpinnerGlyph(props) {
           const size = typeof props.size === 'number' ? props.size : 14;
@@ -885,7 +758,7 @@ window.__ModuleLoader__.load({
           } else {
             const fallback = props.state === 'wait' ? 'dshSessionInbox_markWait'
               : props.state === 'unread' ? 'dshSessionInbox_markUnread'
-                : props.state === 'later' ? 'dshSessionInbox_markLater' : 'dshSessionInbox_markOther';
+                : props.state === 'pinned' ? 'dshSessionInbox_markPinned' : 'dshSessionInbox_markOther';
             glyph = React.createElement('span', { className: 'dshSessionInbox_mark ' + fallback, 'aria-hidden': 'true' });
           }
           // The slot is what the row's flex line measures: the spinner's 14px and the
@@ -893,83 +766,11 @@ window.__ModuleLoader__.load({
           return React.createElement('span', { className: 'dshSessionInbox_markSlot' }, glyph);
         }
 
-        /**
-         * The defer control's clock. The shipped `IconClockOutlineRegular` is the
-         * artwork the composer row's own controls draw, so stroke and proportions
-         * match them by construction; the inline copy below repeats that same
-         * 16-unit, 1px-stroke drawing for a composition that lacks the export.
-         */
-        function ClockGlyph(props) {
-          const size = typeof props.size === 'number' ? props.size : 14;
-          const ShippedClock = primitive('IconClockOutlineRegular');
-          if (ShippedClock !== undefined) return React.createElement(ShippedClock, { size: size });
-          return React.createElement('svg', {
-            width: size,
-            height: size,
-            viewBox: '0 0 16 16',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1,
-            'aria-hidden': 'true',
-            focusable: 'false',
-          }, [
-            React.createElement('path', {
-              key: 'face',
-              d: 'M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z',
-            }),
-            React.createElement('path', { key: 'hands', d: 'M8 4V8.5L11.25 10.25' }),
-          ]);
-        }
-
-        /**
-         * The composer-row seat: the only way into the deferred queue, because
-         * the decision it records ("read it, no time to handle it yet") is made
-         * while the Session is on screen — and by then the inbox row is gone. It
-         * leads the tool row's right group, so it sits where the eye already is
-         * once the last message has been read, without joining the controls that
-         * decide how the next message is sent. Blank and subagent Sessions render
-         * nothing: the inbox filters both out, so deferring one would create a
-         * queue entry nobody can see.
-         *
-         * The owner hands this seat no control props (`renderSlot(key, {})`), so
-         * the Session comes from the slot's own standard `sessionId`.
-         */
-        function LaterComposerAction(props) {
-          const later = useLater(props.later);
-          const summary = props.useSessions((state) => state.byId[props.sessionId]);
-          if (summary === undefined || summary === null) return null;
-          if (summary.blank === true) return null;
-          if (summary.origin === 'subagent') return null;
-          const deferred = later[props.sessionId] !== undefined;
-          const label = props.t(deferred === true ? 'laterRemove' : 'laterAdd');
-          const ShippedTooltip = primitive('Tooltip');
-          const button = React.createElement('button', Object.assign({
-            type: 'button',
-            className: 'dshSessionInbox_laterBtn' + (deferred === true ? ' dshSessionInbox_laterBtnOn' : ''),
-            'aria-label': label,
-            'aria-pressed': deferred === true ? 'true' : 'false',
-            onClick: function () {
-              if (deferred === true) props.later.clear(props.sessionId);
-              else props.later.mark(props.sessionId);
-            },
-          }, ShippedTooltip === undefined ? { title: label } : {}), React.createElement(ClockGlyph, { size: 14 }));
-          // The shipped bubble is what the controls beside this one use — the same
-          // upward side and delay, no portal, because the composer card does not
-          // clip. The native title above only stands in when that primitive is
-          // unavailable.
-          if (ShippedTooltip === undefined) return button;
-          return React.createElement(ShippedTooltip, {
-            label: label,
-            side: 'top',
-            delayMs: 500,
-          }, button);
-        }
-
         function InboxRow(props) {
           const row = props.row;
           const meta = [row.state === 'wait'
             ? waitWord(props.t, row.pendingKind)
-            : props.t(row.state === 'unread' ? 'unread' : row.state === 'later' ? 'later' : 'running')];
+            : props.t(row.state === 'unread' ? 'unread' : row.state === 'pinned' ? 'pinned' : 'running')];
           if (row.where !== '') meta.push(row.where);
           const time = relTime(row.at, props.now, props.t);
           if (time !== '') meta.push(time);
@@ -997,9 +798,12 @@ window.__ModuleLoader__.load({
         function InboxDock(props) {
           const sessions = props.useSessions((state) => state);
           const status = props.useSessionStatus((state) => state);
-          const later = useLater(props.later);
-          /** Last observed main-view occupants; null until the first one seeds the baseline. */
-          const mainSeen = React.useRef(null);
+          /**
+           * The runtime's pin set, through the root hook ui-workspace contributes to
+           * every scope — the same kind of standard prop `useSessions` already is
+           * here, and declared the same way, in the bundle's own inject list.
+           */
+          const pinned = props.useWorkspaces(selectPinned);
           const positionPair = React.useState({ right: 20, bottom: 20 });
           const position = positionPair[0];
           const setPosition = positionPair[1];
@@ -1025,46 +829,7 @@ window.__ModuleLoader__.load({
             setTick((value) => value + 1);
           }), []);
 
-          /**
-           * Forget deferrals for Sessions a ready catalog no longer lists. A
-           * catalog that has not answered yet is left alone, because absence there
-           * means "not loaded" rather than "deleted".
-           */
-          React.useEffect(() => {
-            if (sessions.phase !== 'ready') return;
-            props.later.prune(sessions.byId);
-          }, [sessions, props.later]);
-
-          /**
-           * The queue's one removal rule, copied from the runtime's completion-unread
-           * handling: entering a Session in the main view takes it out of the queue,
-           * whichever surface opened it — the sidebar, this panel, a notification, a
-           * restored Session.
-           *
-           * Two edges need care. The first main-view observation after a page load
-           * only seeds the baseline, so a reload never dequeues the Session it
-           * restored (unlike the runtime's flag, this queue survives a reload on
-           * purpose). A snapshot with no main view at all — an archive or a close in
-           * flight — keeps the previous observation instead of clearing anything.
-           */
-          React.useEffect(() => {
-            const mainNow = [];
-            for (let i = 0; i < sessions.ids.length; i += 1) {
-              const id = sessions.ids[i];
-              const summary = sessions.byId[id];
-              if (summary === undefined || summary === null) continue;
-              if ((summary.retainedBy.mainView ?? 0) > 0) mainNow.push(id);
-            }
-            if (mainNow.length === 0) return;
-            const previous = mainSeen.current;
-            mainSeen.current = mainNow;
-            if (previous === null) return;
-            for (let i = 0; i < mainNow.length; i += 1) {
-              if (previous.indexOf(mainNow[i]) === -1) props.later.clear(mainNow[i]);
-            }
-          }, [sessions, props.later]);
-
-          const groups = buildGroups(sessions, status, later);
+          const groups = buildGroups(sessions, status, pinned);
           const now = Date.now();
           const said = countSentence(groups, t);
           /** What the button is called: the inbox, plus what is in it when there is anything. */
@@ -1234,6 +999,16 @@ window.__ModuleLoader__.load({
               key: 'count',
               className: 'dshSessionInbox_dockCount ' + countClassOf(said.state),
             }, said.count));
+          } else if (said.held === true) {
+            // The corner holds one mark, never two: a number there already says
+            // "open me", so the drawer's dot is worth drawing only when there is no
+            // number to draw. The button is named with the whole sentence either way
+            // — every group, pinned included — so the dot itself says nothing.
+            fabChildren.push(React.createElement('span', {
+              key: 'count',
+              className: 'dshSessionInbox_dockDot',
+              'aria-hidden': 'true',
+            }));
           }
 
           /**
@@ -1315,7 +1090,7 @@ window.__ModuleLoader__.load({
           }
 
           // The stylesheet rides the document head (installed by `apply`), so the
-          // composer seat renders styled as well.
+          // card is styled from the moment it mounts.
           const children = [];
           if (open === true) {
             children.push(React.createElement('div', {
@@ -1377,24 +1152,15 @@ window.__ModuleLoader__.load({
           }, children);
         }
 
+        // The one seat: the frame's overlay layer. Its standard props carry
+        // everything the dock reads — the catalog, the per-Session status, and the
+        // workspace snapshot the pinned drawer comes from — so nothing is injected.
         ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: DOCK_ID,
           order: 100,
           label: () => t('title'),
-          inject: () => ({ later: laterStore }),
         }, InboxDock)), 'session-inbox: overlay entry');
-
-        // The composer-row seat the queue is filled from: the tool row's right
-        // group, ahead of the model selector. It takes the slot's default order,
-        // which puts it at that group's leading edge; only the slot's own
-        // Session-scoped standard props are needed.
-        ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
-          name: 'conversation.input.right',
-          id: LATER_ID,
-          locale: NS,
-          inject: () => ({ later: laterStore }),
-        }, LaterComposerAction)), 'session-inbox: composer entry');
       },
     };
   },
