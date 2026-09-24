@@ -73,8 +73,14 @@ window.__ModuleLoader__.load({
 /* The count wears the type it counts: amber while something waits on the user,
    green once a turn finished. It is the same vocabulary the panel's row marks
    speak, so the colour of the count and the colour of the row it is counting are
-   one statement. */
-.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
+   one statement.
+   The app paints every corner as a superellipse — its theme sets a corner-shape
+   custom property on the root element and applies it to every element under
+   @supports — which is the right language for its cards and rows and the wrong one
+   for this corner: the number is a pill and the drawer's dot is a circle, and both
+   say so with border-radius. They opt back out to round the way the app's own round
+   controls do, so the corner keeps the shape declared here. */
+.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; corner-shape: round; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
 /* One rule per type the count can wear, each naming the colour the whole panel
    already gave that state. The class is this base name plus the row state with its
    first letter up — the very convention countClassOf builds, which is what keeps
@@ -97,7 +103,7 @@ window.__ModuleLoader__.load({
    the same value in both schemes, where it stays quiet on the light disc and clear on
    the dark one. It is deliberately not the colour the panel marks a pinned row with —
    that rule's job is to imitate the platform, this one's is to speak for the button. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dsw-static-neutral-bluish-200); }
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; corner-shape: round; background: var(--dsw-static-neutral-bluish-200); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so

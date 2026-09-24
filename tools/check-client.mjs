@@ -650,6 +650,12 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.
 eq(declared('.dshSessionInbox_dockDot', 'height'), declared('.dshSessionInbox_dockCount', 'height'), "the dot stands in the count's own box, not a size of its own");
 ok(declared('.dshSessionInbox_dockDot', 'height') !== undefined, 'and that box is a size the stylesheet actually declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
+// The app paints every corner as a superellipse — `--dsw-corner-shape` on `:root`,
+// applied to `*` under `@supports` — and a radius alone cannot hold a shape against
+// that. Both marks declare a round one, so both opt back out, the way the app's own
+// round controls do; without this the dot is a squircle and the pill's ends square off.
+ok(ruleHas('.dshSessionInbox_dockCount', 'corner-shape: round'), 'the number opts out of the app-wide superellipse, so it stays the pill its radius declares');
+ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer dot stays the circle its radius declares, for the same reason');
 ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
