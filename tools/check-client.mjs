@@ -21,9 +21,13 @@
  * the pins in pin order), group precedence and the pinned row's mark, the
  * count's type and number — and the sentence the panel head, the tooltip and the
  * accessible name share — with the pinned drawer kept out of that number, the
- * bare dot the button draws in the number's place, and the measured panel
- * placement. It does not check pixels or real app integration — that stays with
- * the browser.
+ * bare dot the button draws in the number's place, the running wash's showing
+ * state and the stylesheet facts behind it, and the measured panel placement. It
+ * does not check pixels or real app integration — that stays with the browser.
+ * The wash is the clearest example of that line: this harness can prove the class
+ * is on the button exactly when a Session is running and that the rule it names
+ * is the accent at one strength on one period, and it cannot prove the result
+ * reads as "in flight" to anyone looking at it.
  *
  * Run: node tools/check-client.mjs
  */
@@ -495,6 +499,29 @@ function dotNode(tree) {
   return findAll(tree, (node) => node.props.className === 'dshSessionInbox_dockDot')[0] ?? null;
 }
 
+/** The running wash the button always carries, as whether it is showing. The
+ * element is mounted either way — that is the point of it — so what a check reads
+ * is the class that fades it in, and the fact that it stays out of the a11y tree
+ * while the button's own name does the reporting. */
+function washOf(tree) {
+  const nodes = findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className.startsWith('dshSessionInbox_wash'));
+  if (nodes.length === 0) return null;
+  return {
+    on: nodes[0].props.className.includes('dshSessionInbox_washOn'),
+    hidden: nodes[0].props['aria-hidden'] === 'true',
+  };
+}
+
+/** The button's tray glyph, found by what it is rather than by where it sits: the
+ * wash is a sibling of it, and a layer added in front must not be able to hide it
+ * from a check that used to count children. */
+function glyphOf(tree) {
+  const children = fabOf(tree).props.children;
+  const list = Array.isArray(children) === true ? children : [children];
+  const child = list.find((node) => node !== null && typeof node === 'object' && node.$$element === true && typeof node.type === 'function');
+  return drawDeep(child);
+}
+
 /** The panel head's own summary line, which exists only while the card is open. */
 function hintOf(tree) {
   const nodes = findAll(tree, (node) => node.props.className === 'dshSessionInbox_panelHint');
@@ -648,6 +675,22 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.
 // One corner, one box: the mark that stands there borrows the count's height rather
 // than naming one of its own, so the button cannot resize with what it is holding.
 eq(declared('.dshSessionInbox_dockDot', 'height'), declared('.dshSessionInbox_dockCount', 'height'), "the dot stands in the count's own box, not a size of its own");
+// The running wash is the button's own material rather than a third thing the
+// corner could hold. It names the system accent at one fixed strength, turns on a
+// period of its own, and is always mounted so the turn is continuous; only the
+// class the script adds changes, and that class fades rather than mounts.
+ok(ruleHas('.dshSessionInbox_wash', 'color-mix(in srgb, var(--dsw-alias-brand-primary-new-colorprimary-new-color) 16%, transparent)'), 'the running wash is the system accent at one fixed strength');
+ok(ruleHas('.dshSessionInbox_wash', 'conic-gradient'), 'the wash is a gradient inside the disc rather than a ring drawn beside it');
+ok(ruleHas('.dshSessionInbox_wash', '6s linear infinite'), 'the wash turns on its own slow period, far under the row spinners');
+ok(ruleHas('.dshSessionInbox_wash', 'opacity: 0') && ruleHas('.dshSessionInbox_washOn', 'opacity: 1'), 'the wash is faded in by its class rather than mounted by it');
+ok(cssRule('.dshSessionInbox_wash').includes('transition: opacity 240ms'), 'the wash arrives over a fade rather than a jump');
+ok(ruleHas('.dshSessionInbox_wash', 'z-index: -1'), 'the wash sits over the fill and under everything the button draws on top of itself');
+ok(cssRule('.dshSessionInbox_wash').includes('pointer-events: none'), 'the wash never takes a pointer from the drag handle it covers');
+// The number and the dot opt out of the app's superellipse because each is a
+// small round mark. The wash must not: it has to be the button's own shape, and
+// pinning it to a circle would leave the lobes short of the disc on its diagonals.
+ok(cssRule('.dshSessionInbox_wash').includes('corner-shape') === false, "the wash takes the button's own corner shape rather than pinning a circle inside it");
+ok(sheet().includes('.dshSessionInbox_wash { animation: none; }'), 'the wash keeps its shape and loses its turn for a reader who asked for less motion');
 ok(declared('.dshSessionInbox_dockDot', 'height') !== undefined, 'and that box is a size the stylesheet actually declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
 // The app paints every corner as a superellipse — `--dsw-corner-shape` on `:root`,
@@ -744,7 +787,7 @@ eq(rowsOf(groups, 'pinned'), ['d:pinned', 'a:pinned'], 'pinned idle sessions fil
 eq(rowsOf(groups, 'running'), ['c:run'], 'a pinned session that is running shows as running instead');
 eq(rowsOf(groups, 'unread'), ['b:unread'], 'a finished session stays in its own group');
 eq(badgeOf(tree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the finished one and not the drawer, and takes the finished colour, under its one count style');
-const tray = drawDeep(fabOf(tree).props.children[0]);
+const tray = glyphOf(tree);
 eq(tray.props.strokeWidth / Number(tray.props.viewBox.split(' ')[2]), 1 / 16, 'the floating button glyph keeps the shipped 1-in-16 stroke weight');
 
 live.status = statuses({ a: { completionUnread: true }, c: { running: true }, d: { pendingInteraction: { key: 'k', kind: 'question', sessionId: 'd' } } });
@@ -846,7 +889,10 @@ eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback sp
 // their own hand. Running is reported after the number rather than counted in
 // it, and the drawer never joins it at all: it shows as a bare dot in the
 // number's place. The panel's head, the button's tooltip and its accessible name
-// all read one sentence, so they are checked together.
+// all read one sentence, so they are checked together. The one surface running
+// does own is the button's material, so each case carries the wash's showing
+// state too — and because these cases run with the card open, that state is also
+// where "opening the panel does not quiet the button" is held.
 // ---------------------------------------------------------------------------
 
 const signalBooth = booth(plugin, 'the count');
@@ -874,6 +920,7 @@ function signalCase(entry) {
     hint: hintOf(tree),
     label: fab.props['aria-label'],
     title: fab.props.title,
+    wash: washOf(tree),
   };
 }
 
@@ -887,6 +934,7 @@ const SIGNALS = [
     dot: false,
     hint: '2 pending, 2 running',
     label: 'title, 2 pending, 1 waiting, 1 unread, 1 pinned, 2 running',
+    wash: { on: true, hidden: true },
   },
   {
     what: 'a finished session takes the count once nothing waits',
@@ -897,6 +945,7 @@ const SIGNALS = [
     dot: false,
     hint: '1 pending',
     label: 'title, 1 pending, 1 unread',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'a pinned session alone is held, not counted, so the button draws the drawer dot instead of a number',
@@ -907,6 +956,7 @@ const SIGNALS = [
     dot: true,
     hint: 'none',
     label: 'title, 1 pinned',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'the dot stands while a turn runs beside the drawer, which is reported and never counted',
@@ -917,6 +967,7 @@ const SIGNALS = [
     dot: true,
     hint: 'none, 1 running',
     label: 'title, 1 pinned, 1 running',
+    wash: { on: true, hidden: true },
   },
   {
     what: 'turns in flight alone leave nothing to count, so there is no count and no dot',
@@ -927,6 +978,7 @@ const SIGNALS = [
     dot: false,
     hint: 'none, 3 running',
     label: 'title, 3 running',
+    wash: { on: true, hidden: true },
   },
   {
     what: 'nothing pending, pinned or running leaves no count and no mark at all',
@@ -937,6 +989,7 @@ const SIGNALS = [
     dot: false,
     hint: 'none',
     label: 'title',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'the number is capped where it is drawn and where it is spoken',
@@ -947,6 +1000,7 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 99+ unread',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'the cap starts one past ninety-nine',
@@ -957,6 +1011,7 @@ const SIGNALS = [
     dot: false,
     hint: '99 pending',
     label: 'title, 99 pending, 99 unread',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'a group stays under the cap while the two of them together are capped',
@@ -967,6 +1022,7 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 60 waiting, 60 unread',
+    wash: { on: false, hidden: true },
   },
   {
     what: 'the drawer never joins a capped number, however many rows it holds',
@@ -977,6 +1033,7 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 99+ unread, 60 pinned',
+    wash: { on: false, hidden: true },
   },
 ];
 
@@ -987,6 +1044,10 @@ for (const entry of SIGNALS) {
   eq(said.hint, entry.hint, entry.what + ' — the panel head');
   eq(said.label, entry.label, entry.what + ' — the button name');
   eq(said.title, entry.label + ' · drag', entry.what + ' — the tooltip is the same sentence');
+  // The wash is not part of the sentence: it is the material saying the one thing
+  // neither the number nor the dot can. These cases run with the card open, so it
+  // is also where "opening the panel does not quiet the button" is held.
+  eq(said.wash, entry.wash, entry.what + ' — the running wash');
 }
 
 // ---------------------------------------------------------------------------
