@@ -656,11 +656,14 @@ ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a roun
 // round controls do; without this the dot is a squircle and the pill's ends square off.
 ok(ruleHas('.dshSessionInbox_dockCount', 'corner-shape: round'), 'the number opts out of the app-wide superellipse, so it stays the pill its radius declares');
 ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer dot stays the circle its radius declares, for the same reason');
-// The rim is the theme's translucent ink, and a fill painted under it turns that ink
-// into "the same colour, a shade darker". Clipping the fill to the padding box is what
-// makes the rim land on the button, where it can actually be seen.
-ok(ruleHas('.dshSessionInbox_dockCount', 'background-clip: padding-box'), "the number's rim reads against the button, not against its own fill");
-ok(ruleHas('.dshSessionInbox_dockDot', 'background-clip: padding-box'), "and the drawer dot's rim reads the same way");
+// The rim is an ink of its own, not the theme's translucent glass token: a translucent
+// border composites with whatever it encloses (or, clipped, with the disc behind it),
+// so it can only ever whisper. Both marks take the neutral the panel's pinned ring is
+// drawn in, and clip their fill so the rim is never tinted by it.
+ok(ruleHas('.dshSessionInbox_dockCount', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), 'the number wears an ink rim, not the translucent glass token');
+ok(ruleHas('.dshSessionInbox_dockDot', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), 'and the drawer dot wears the same ink');
+ok(ruleHas('.dshSessionInbox_dockCount', 'background-clip: padding-box'), "the number's fill stops short of its rim, so the rim is never tinted by it");
+ok(ruleHas('.dshSessionInbox_dockDot', 'background-clip: padding-box'), "and the drawer dot's fill stops short the same way");
 ok(ruleHas('.dshSessionInbox_dockDot', 'background-color: var(--dsw-static-neutral-bluish-200)'), "the dot wears the base palette's cool grey, one value in both schemes");
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.

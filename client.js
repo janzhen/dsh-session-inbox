@@ -80,12 +80,13 @@ window.__ModuleLoader__.load({
    for this corner: the number is a pill and the drawer's dot is a circle, and both
    say so with border-radius. They opt back out to round the way the app's own round
    controls do, so the corner keeps the shape declared here.
-   Their rim is the theme's translucent ink, and by default a mark's own fill is
-   painted underneath its border — so that ink composites with the fill and reads as
-   the same colour a shade darker, which is no rim at all. Clipping the fill to the
-   padding box lands the ink on the button instead, and that is the only way a line
-   this faint can say where the mark ends. */
-.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; corner-shape: round; background-clip: padding-box; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
+   The theme's own rim token is a translucent ink meant for glass surfaces, and a
+   mark is not one: a translucent border composites with the fill it surrounds (and,
+   clipped, with the disc behind it), so it can only ever whisper. These two take the
+   neutral ink instead — the same one the panel draws a pinned row's ring in — and the
+   fill is still clipped to the padding box so the rim is never tinted by what it
+   encloses. */
+.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 9px; corner-shape: round; background-clip: padding-box; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
 /* One rule per type the count can wear, each naming the colour the whole panel
    already gave that state. The class is this base name plus the row state with its
    first letter up — the very convention countClassOf builds, which is what keeps
@@ -111,7 +112,7 @@ window.__ModuleLoader__.load({
    the same value in both schemes, where it stays quiet on the light disc and clear on
    the dark one. It is deliberately not the colour the panel marks a pinned row with —
    that rule's job is to imitate the platform, this one's is to speak for the button. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 50%; corner-shape: round; background-clip: padding-box; background-color: var(--dsw-static-neutral-bluish-200); }
+.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border: 1.5px solid var(--dsw-alias-label-tertiary); border-radius: 50%; corner-shape: round; background-clip: padding-box; background-color: var(--dsw-static-neutral-bluish-200); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
