@@ -16,9 +16,10 @@
  *     effects `apply()` installs.
  *
  * What it checks: the two registrations, the dictionaries, the queue's storage
- * round-trip and defensive reads, group precedence, the removal rule, pruning,
- * and the composer control's states. It does not check pixels or real app
- * integration — that stays with the browser.
+ * round-trip and defensive reads, group precedence, the count's type and number
+ * (and the sentence the panel head, the tooltip and the accessible name share),
+ * the removal rule, pruning, and the composer control's states. It does not check
+ * pixels or real app integration — that stays with the browser.
  *
  * Run: node tools/check-client.mjs
  */
@@ -448,10 +449,25 @@ function rowElement(tree, id) {
   return findAll(tree, (node) => typeof node.type === 'function' && node.props.row !== undefined && node.props.row.id === id)[0];
 }
 
+/** The count the button wears, as the class naming its type and the figure it draws. */
 function badgeOf(tree) {
   const nodes = findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className.startsWith('dshSessionInbox_dockCount'));
   if (nodes.length === 0) return null;
   return { text: textOf(nodes[0]), className: nodes[0].props.className };
+}
+
+/** The panel head's own summary line, which exists only while the card is open. */
+function hintOf(tree) {
+  const nodes = findAll(tree, (node) => node.props.className === 'dshSessionInbox_panelHint');
+  if (nodes.length === 0) throw new Error('the panel rendered no head line');
+  return textOf(nodes[0]);
+}
+
+/** The tree with the panel open, whatever state the previous case left behind. */
+function openedTree(root) {
+  const tree = root.render();
+  if (panelNode(tree) !== null) return tree;
+  return pressFab(root);
 }
 
 /** The floating button, which is the only way to open the panel. */
@@ -461,11 +477,16 @@ function fabOf(tree) {
   return nodes[0];
 }
 
-/** The panel element, wherever it currently sits. */
+/** The panel element, wherever it currently sits, or null while the card is shut. */
+function panelNode(tree) {
+  return findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className === 'dshSessionInbox_panel')[0] ?? null;
+}
+
+/** The panel element, which only exists while the card is open. */
 function panelOf(tree) {
-  const nodes = findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className === 'dshSessionInbox_panel');
-  if (nodes.length === 0) throw new Error('the dock rendered no panel');
-  return nodes[0];
+  const node = panelNode(tree);
+  if (node === null) throw new Error('the dock rendered no panel');
+  return node;
 }
 
 /** The panel's own placed corner, which is all the stylesheet reader sees. */
@@ -522,9 +543,42 @@ ok(plugin.document.head.children[0].textContent.includes('--dsw-alias-button-flo
 ok(plugin.document.head.children[0].textContent.includes('--dsw-elevation-panel'), 'the floating button takes the platform elevation');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-specific-menu'), 'the panel takes the platform dropdown surface');
 ok(plugin.document.head.children[0].textContent.includes('--dsw-elevation-prominent'), 'the panel takes the platform dropdown elevation');
-ok(plugin.document.head.children[0].textContent.includes('background: var(--dsw-alias-state-error-primary)'), 'the count wears the unread red');
 const sheet = () => plugin.document.head.children[0].textContent;
 const cssRule = (selector) => sheet().split('\n').find((line) => line.startsWith(selector + ' {'));
+/** Whether a rule exists and says this, without throwing when it does not exist yet. */
+const ruleHas = (selector, text) => {
+  const rule = cssRule(selector);
+  return rule !== undefined && rule.includes(text);
+};
+/** Everything the sheet declares for the count, whatever type it declares it for. */
+const countRules = () => sheet().split('\n').filter((line) => line.startsWith('.dshSessionInbox_dockCount'));
+/** The count's own type rules, one per type it can wear and no other. */
+const countVariants = () => countRules().filter((line) => /^\.dshSessionInbox_dockCount[A-Z]/.test(line));
+// The count used to wear one red whatever it was counting. It now wears the type
+// it is counting, so no count rule names the error red any more.
+ok(countRules().length > 0 && countRules().every((line) => line.includes('--dsw-alias-state-error-primary') === false), 'no count rule wears the error red any more');
+// One mapping, three surfaces: the dock names each state's colour once, and both
+// the panel's row marks and the count read those names. A second copy of the
+// mapping is how the two drift apart.
+ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-wait: var(--dsw-alias-state-warn-primary)'), 'the dock names the waiting colour');
+ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-unread: var(--dsw-alias-state-success-primary)'), 'the dock names the finished colour');
+ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-later: var(--dsw-alias-label-tertiary)'), 'the dock names the deferred colour');
+ok(ruleHas('.dshSessionInbox_markWait', 'background: var(--dshSessionInbox-wait)'), 'the row mark reads the same waiting colour');
+ok(ruleHas('.dshSessionInbox_markUnread', 'background: var(--dshSessionInbox-unread)'), 'the row mark reads the same finished colour');
+ok(ruleHas('.dshSessionInbox_markLater', 'border: 1.5px solid var(--dshSessionInbox-later)'), 'the row mark reads the same deferred colour');
+// A turn in flight gets no rule here at all: it is not a type the count can wear,
+// because there is nothing actionable to number while it runs.
+eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
+  ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread', '.dshSessionInbox_dockCountLater'],
+  'the count names a colour for the three types it can show, and no fourth');
+ok(ruleHas('.dshSessionInbox_dockCountWait', 'background: var(--dshSessionInbox-wait)'), 'the count takes the waiting colour');
+ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbox-unread)'), 'the count takes the finished colour');
+ok(ruleHas('.dshSessionInbox_dockCountLater', 'background: var(--dshSessionInbox-later)'), 'the count takes the deferred colour');
+// The three fills are the same hex in both schemes, so the ink is frozen dark
+// rather than taken from a token that flips with the theme and would leave the
+// digits at 2:1 in one of them.
+ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-ink: #0f1115'), 'the count ink is frozen, because its fills do not flip with the theme');
+ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), 'the count reads that one ink');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
@@ -601,7 +655,7 @@ let groups = readGroups(tree);
 eq(rowsOf(groups, 'later'), ['d:later', 'a:later'], 'deferred idle sessions fill the queue, most recently deferred first');
 eq(rowsOf(groups, 'running'), ['c:run'], 'a deferred session that is running shows as running instead');
 eq(rowsOf(groups, 'unread'), ['b:unread'], 'a finished session stays in its own group');
-eq(badgeOf(tree), { text: '3', className: 'dshSessionInbox_dockCount' }, 'the badge counts deferrals under its one count style');
+eq(badgeOf(tree), { text: '3', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the deferred pair and the finished one, and takes the finished colour, under its one count style');
 const tray = drawDeep(fabOf(tree).props.children[0]);
 eq(tray.props.strokeWidth / Number(tray.props.viewBox.split(' ')[2]), 1 / 16, 'the floating button glyph keeps the shipped 1-in-16 stroke weight');
 
@@ -612,7 +666,7 @@ eq(rowsOf(groups, 'later'), [], 'nothing stays in the deferral group once anothe
 eq(rowsOf(groups, 'unread'), ['a:unread'], 'a deferred session that finishes unread shows as unfinished');
 eq(rowsOf(groups, 'running'), ['c:run'], 'a deferred session that runs again shows as running');
 eq(rowsOf(groups, 'waiting'), ['d:wait'], 'a deferred session that asks something shows as waiting');
-eq(badgeOf(root.render()), { text: '2', className: 'dshSessionInbox_dockCount' }, 'the count is the same whatever is pending, and running sessions stay uncounted');
+eq(badgeOf(root.render()), { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' }, 'the count is the same whatever is pending, running sessions stay uncounted, and the waiting row wins the colour');
 
 live.status = statuses({});
 root.flush();
@@ -697,6 +751,127 @@ ok(bareSheet().includes('@keyframes dshSessionInboxSpin'), 'the fallback brings 
 ok(bareSheet().includes('@keyframes dshSessionInboxDash'), 'the fallback brings the arc cycle too, so the pair reads as one drawing');
 ok(bareSheet().includes('prefers-reduced-motion'), 'the fallback spinner stops for a reader who asked for less motion');
 eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback spinner sits in the same slot, so the title column still holds');
+
+// ---------------------------------------------------------------------------
+// 3b. The count: one number, one type.
+//
+// The number is the actionable backlog — waiting, finished, deferred — because a
+// turn in flight needs nothing from the user. Running is reported rather than
+// counted: it never becomes the number and never becomes the type the count
+// wears, so with nothing actionable there is no count at all. The panel's head,
+// the button's tooltip and its accessible name all read one sentence, so they are
+// checked together.
+// ---------------------------------------------------------------------------
+
+const signalBooth = booth(plugin, 'the count');
+const signalLive = { sessions: snapshot([]), status: statuses({}) };
+const signalRoot = dockRoot(signalBooth.dock, signalBooth.queue, signalLive);
+const approval = (id) => ({ pendingInteraction: { key: 'k', kind: 'approval', sessionId: id } });
+const MANY = Array.from({ length: 100 }, (_, at) => 'many' + at);
+const HALF = Array.from({ length: 60 }, (_, at) => 'half' + at);
+const OTHERS = Array.from({ length: 60 }, (_, at) => 'other' + at);
+const unreadAll = (ids) => Object.fromEntries(ids.map((id) => [id, { completionUnread: true }]));
+const waitingAll = (ids) => Object.fromEntries(ids.map((id) => [id, approval(id)]));
+
+/** One case: the rows, their statuses, the deferrals, and what each surface says. */
+function signalCase(entry) {
+  for (const id of Object.keys(signalBooth.queue.get())) signalBooth.queue.clear(id);
+  for (const id of entry.deferred) signalBooth.queue.mark(id);
+  signalLive.sessions = snapshot(entry.rows.map((id) => session(id)));
+  signalLive.status = statuses(entry.status);
+  signalRoot.flush();
+  const tree = openedTree(signalRoot);
+  const fab = fabOf(tree);
+  return {
+    badge: badgeOf(tree),
+    hint: hintOf(tree),
+    label: fab.props['aria-label'],
+    title: fab.props.title,
+  };
+}
+
+const SIGNALS = [
+  {
+    what: 'a waiting session outranks a finished one, a deferral and two turns in flight',
+    rows: ['w', 'f', 'l', 'r1', 'r2'],
+    status: { w: approval('w'), f: { completionUnread: true }, r1: { running: true }, r2: { running: true } },
+    deferred: ['l'],
+    badge: { text: '3', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
+    hint: '3 pending, 2 running',
+    label: 'title, 3 pending, 1 waiting, 1 unread, 1 later, 2 running',
+  },
+  {
+    what: 'a finished session takes the count once nothing waits',
+    rows: ['f'],
+    status: { f: { completionUnread: true } },
+    deferred: [],
+    badge: { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    hint: '1 pending',
+    label: 'title, 1 pending, 1 unread',
+  },
+  {
+    what: 'a deferral is the last actionable type, so it outranks a turn in flight',
+    rows: ['l', 'r'],
+    status: { r: { running: true } },
+    deferred: ['l'],
+    badge: { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountLater' },
+    hint: '1 pending, 1 running',
+    label: 'title, 1 pending, 1 later, 1 running',
+  },
+  {
+    what: 'turns in flight alone leave nothing to count, so there is no count at all',
+    rows: ['r1', 'r2', 'r3'],
+    status: { r1: { running: true }, r2: { running: true }, r3: { running: true } },
+    deferred: [],
+    badge: null,
+    hint: 'none, 3 running',
+    label: 'title, 3 running',
+  },
+  {
+    what: 'nothing pending and nothing running leaves no count at all',
+    rows: [],
+    status: {},
+    deferred: [],
+    badge: null,
+    hint: 'none',
+    label: 'title',
+  },
+  {
+    what: 'the number is capped where it is drawn and where it is spoken',
+    rows: MANY,
+    status: unreadAll(MANY),
+    deferred: [],
+    badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    hint: '99+ pending',
+    label: 'title, 99+ pending, 99+ unread',
+  },
+  {
+    what: 'the cap starts one past ninety-nine',
+    rows: MANY.slice(0, 99),
+    status: unreadAll(MANY.slice(0, 99)),
+    deferred: [],
+    badge: { text: '99', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
+    hint: '99 pending',
+    label: 'title, 99 pending, 99 unread',
+  },
+  {
+    what: 'a group stays under the cap while the two of them together are capped',
+    rows: HALF.concat(OTHERS),
+    status: Object.assign(waitingAll(HALF), unreadAll(OTHERS)),
+    deferred: [],
+    badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
+    hint: '99+ pending',
+    label: 'title, 99+ pending, 60 waiting, 60 unread',
+  },
+];
+
+for (const entry of SIGNALS) {
+  const said = signalCase(entry);
+  eq(said.badge, entry.badge, entry.what + ' — the count');
+  eq(said.hint, entry.hint, entry.what + ' — the panel head');
+  eq(said.label, entry.label, entry.what + ' — the button name');
+  eq(said.title, entry.label + ' · drag', entry.what + ' — the tooltip is the same sentence');
+}
 
 // ---------------------------------------------------------------------------
 // 4. Pruning follows the catalog's readiness.

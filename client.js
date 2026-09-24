@@ -69,18 +69,33 @@ window.__ModuleLoader__.load({
     const MARK_ON_DARK = '#f9fafb';
 
     const CSS = `
-.dshSessionInbox_dock { position: fixed; z-index: 40; }
+/* The one place a state's colour is named. The panel's row marks and the count
+   both read these, so one state cannot come out two colours in one panel. The ink
+   is frozen rather than taken from a theme token: the waiting and finished fills
+   are the same hex in both schemes and the deferral's is a mid grey in either, so
+   a token that flips with the scheme would leave the digits near 2:1 in one of
+   them, while this one clears 5:1 on all three. */
+.dshSessionInbox_dock { position: fixed; z-index: 40; --dshSessionInbox-wait: var(--dsw-alias-state-warn-primary); --dshSessionInbox-unread: var(--dsw-alias-state-success-primary); --dshSessionInbox-later: var(--dsw-alias-label-tertiary); --dshSessionInbox-ink: #0f1115; }
 .dshSessionInbox_backdrop { position: fixed; inset: 0; z-index: 1; background: transparent; }
 .dshSessionInbox_fab { position: relative; z-index: 3; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 100px; background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); --dsw-elevation-stroke-color: var(--dsw-alias-border-l3); box-shadow: var(--dsw-elevation-panel, 0 4px 16px rgba(0,0,0,.24)); cursor: grab; touch-action: none; }
 .dshSessionInbox_fab:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-2)); }
 .dshSessionInbox_fab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dshSessionInbox_fabOpen { --dsw-elevation-stroke-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .dshSessionInbox_fabDragging { cursor: grabbing; }
-/* One count, one colour: the red an unread count wears everywhere. The panel's
-   groups and row marks carry the per-state colours instead. The foreground is the
-   theme's on-solid ink, which keeps the count legible on both the light and the
-   dark red. */
-.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-primary-foreground); font-size: 10px; font-weight: 600; line-height: 1; }
+/* The count wears the type it counts: amber while something waits on the user,
+   green once a turn finished, the neutral step for a deferral. It is the same
+   vocabulary the panel's row marks speak, so the colour of the count and the
+   colour of the row it is counting are one statement. */
+.dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1.5px solid var(--dsw-alias-bg-base); border-radius: 9px; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
+/* One rule per type the count can wear, each naming the colour the whole panel
+   already gave that state. The class is this base name plus the row state with its
+   first letter up — the very convention countClassOf builds, which is what keeps
+   the script from needing a second list of states. A turn in flight has no rule
+   here and no class: while nothing is actionable there is no number to draw, so
+   there is no count at all. */
+.dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
+.dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
+.dshSessionInbox_dockCountLater { background: var(--dshSessionInbox-later); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
@@ -103,9 +118,9 @@ window.__ModuleLoader__.load({
 /* The row marks are StateDot's, so these classes only stand in for a
    composition whose artwork module lacks that primitive. */
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
-.dshSessionInbox_markWait { background: var(--dsw-alias-state-warn-primary); }
-.dshSessionInbox_markUnread { background: var(--dsw-alias-state-success-primary); }
-.dshSessionInbox_markLater { background: transparent; border: 1.5px solid var(--dsw-alias-label-tertiary); }
+.dshSessionInbox_markWait { background: var(--dshSessionInbox-wait); }
+.dshSessionInbox_markUnread { background: var(--dshSessionInbox-unread); }
+.dshSessionInbox_markLater { background: transparent; border: 1.5px solid var(--dshSessionInbox-later); }
 /* The catch-all for a row state this build does not know, which no group produces
    today: a neutral disc is the honest thing to draw when nothing else fits. */
 .dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }
@@ -535,6 +550,84 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The four attention states in the order the user acts on them: something
+     * asking a question, then a turn that finished unread, then what the user put
+     * off, and last a turn still in flight — which asks nothing of them at all.
+     * Each entry is a group key `buildGroups` returns, the row state that group
+     * holds, and whether it still asks something of the user.
+     *
+     * This is the only place the two are paired, and the only place their order is
+     * decided: the panel renders its groups in it, the count takes the first
+     * non-empty one as the type it shows, and `buildGroups` files each row by it.
+     * Nothing else may restate a precedence.
+     */
+    const TYPE_ORDER = [
+      ['waiting', 'wait', true],
+      ['unread', 'unread', true],
+      ['later', 'later', true],
+      ['running', 'run', false],
+    ];
+
+    /** The group a row state files under, read off `TYPE_ORDER` rather than restated. */
+    const GROUP_OF_STATE = new Map(TYPE_ORDER.map(([group, state]) => [state, group]));
+
+    /**
+     * The class one count wears for the type it is showing: the base name plus the
+     * row state with its first letter up. The stylesheet spells out the same
+     * convention where it declares the three variants, and that pair is what keeps
+     * the script from needing a second list of states.
+     */
+    function countClassOf(state) {
+      return 'dshSessionInbox_dockCount' + state.charAt(0).toUpperCase() + state.slice(1);
+    }
+
+    /**
+     * Everything one catalog moment has to say about the count, in one voice.
+     *
+     * The number is the actionable backlog — what the user still has to answer,
+     * read, or pick back up. A turn in flight asks nothing of them, so it never
+     * enters the number and never becomes the count's type: it is reported, not
+     * counted. One cap covers every figure, so the number drawn on the button and
+     * the number spoken with it are always the same scale.
+     * @param groups - the four groups `buildGroups` returns.
+     * @param t - the bound dictionary of this seat's namespace.
+     * @returns `state`, the type the count wears, or null when nothing is
+     *   actionable and there is no count at all; `count`, the figure it draws,
+     *   null on that same condition; `hint`, the panel's own head line; and
+     *   `sentence`, the words the button is named with, or null when there is
+     *   nothing at all to report.
+     */
+    function countSentence(groups, t) {
+      const stated = TYPE_ORDER.map(([group, state, actionable]) => ({
+        group: group,
+        state: state,
+        actionable: actionable === true,
+        size: groups[group].length,
+      }));
+      const backlog = stated.filter((entry) => entry.actionable === true);
+      const flight = stated.filter((entry) => entry.actionable === false);
+      const shown = stated.filter((entry) => entry.size > 0);
+      const capped = (value) => (value > 99 ? '99+' : String(value));
+      const describe = (entry) => capped(entry.size) + ' ' + t(entry.group);
+      const pending = backlog.reduce((sum, entry) => sum + entry.size, 0);
+      const dominant = backlog.find((entry) => entry.size > 0);
+      const running = flight.find((entry) => entry.size > 0);
+      const count = capped(pending);
+      const head = pending > 0 ? count + ' ' + t('pending') : t('none');
+      const owed = dominant !== undefined;
+      return {
+        state: owed ? dominant.state : null,
+        count: owed ? count : null,
+        // The panel's head stops at the running tail: the group headings right
+        // below it already count every other type.
+        hint: running === undefined ? head : head + ', ' + describe(running),
+        // The button lists them all, and drops the "nothing pending" head when
+        // running is all there is, because a zero is no news.
+        sentence: shown.length === 0 ? null : (pending > 0 ? [head] : []).concat(shown.map(describe)).join(', '),
+      };
+    }
+
+    /**
      * Split the session catalog into the attention groups this dock shows.
      *
      * Precedence is deliberate: a deferred Session that is asking something right
@@ -546,10 +639,8 @@ window.__ModuleLoader__.load({
      * @param later - deferred queue map; absent entries simply never defer.
      */
     function buildGroups(sessions, status, later) {
-      const waiting = [];
-      const deferred = [];
-      const unread = [];
-      const running = [];
+      const buckets = {};
+      for (let i = 0; i < TYPE_ORDER.length; i += 1) buckets[TYPE_ORDER[i][0]] = [];
       const ids = sessions === undefined || sessions === null ? undefined : sessions.ids;
       const byId = sessions === undefined || sessions === null ? undefined : sessions.byId;
       if (Array.isArray(ids) && byId !== undefined && byId !== null) {
@@ -579,20 +670,18 @@ window.__ModuleLoader__.load({
             detail: isPending ? pendingDetail(pending) : '',
             state: isPending ? 'wait' : isUnread ? 'unread' : isRunning ? 'run' : isDeferred === true ? 'later' : 'idle',
           };
-          if (row.state === 'wait') waiting.push(row);
-          else if (row.state === 'unread') unread.push(row);
-          else if (row.state === 'run') running.push(row);
-          else if (row.state === 'later') deferred.push(row);
+          const bucket = buckets[GROUP_OF_STATE.get(row.state)];
+          if (bucket !== undefined) bucket.push(row);
         }
       }
       const newest = function (left, right) { return right.at - left.at; };
-      waiting.sort(newest);
-      unread.sort(newest);
-      running.sort(newest);
+      buckets.waiting.sort(newest);
+      buckets.unread.sort(newest);
+      buckets.running.sort(newest);
       // Deferrals read as a queue of their own: the most recently deferred first,
       // rather than by whenever the Session itself last changed.
-      deferred.sort(function (left, right) { return right.laterAt - left.laterAt; });
-      return { waiting: waiting, later: deferred, unread: unread, running: running };
+      buckets.later.sort(function (left, right) { return right.laterAt - left.laterAt; });
+      return { waiting: buckets.waiting, later: buckets.later, unread: buckets.unread, running: buckets.running };
     }
 
     return {
@@ -977,7 +1066,9 @@ window.__ModuleLoader__.load({
 
           const groups = buildGroups(sessions, status, later);
           const now = Date.now();
-          const total = groups.waiting.length + groups.later.length + groups.unread.length;
+          const said = countSentence(groups, t);
+          /** What the button is called: the inbox, plus what is in it when there is anything. */
+          const name = said.sentence === null ? t('title') : t('title') + ', ' + said.sentence;
 
           /**
            * Announce newly arrived attention items. The first pass only seeds what
@@ -1138,11 +1229,11 @@ window.__ModuleLoader__.load({
           };
 
           const fabChildren = [React.createElement(TrayGlyph, { key: 'glyph', size: 20 })];
-          if (total > 0) {
+          if (said.state !== null) {
             fabChildren.push(React.createElement('span', {
               key: 'count',
-              className: 'dshSessionInbox_dockCount',
-            }, total > 99 ? '99+' : String(total)));
+              className: 'dshSessionInbox_dockCount ' + countClassOf(said.state),
+            }, said.count));
           }
 
           /**
@@ -1209,14 +1300,13 @@ window.__ModuleLoader__.load({
             ))),
           ]);
 
-          // Groups read in the order the user acts on them: something waiting for
-          // an answer, then what finished unread, then what was deferred, then
-          // what is running (already out of the user's hands).
+          // Groups read in the order the user acts on them — the very order the
+          // count reads to decide which type it is showing.
           const bodyChildren = [];
-          if (groups.waiting.length > 0) bodyChildren.push(renderGroup('waiting', t('waiting'), groups.waiting));
-          if (groups.unread.length > 0) bodyChildren.push(renderGroup('unread', t('unread'), groups.unread));
-          if (groups.later.length > 0) bodyChildren.push(renderGroup('later', t('later'), groups.later));
-          if (groups.running.length > 0) bodyChildren.push(renderGroup('running', t('running'), groups.running));
+          for (let i = 0; i < TYPE_ORDER.length; i += 1) {
+            const rows = groups[TYPE_ORDER[i][0]];
+            if (rows.length > 0) bodyChildren.push(renderGroup(TYPE_ORDER[i][0], t(TYPE_ORDER[i][0]), rows));
+          }
           if (bodyChildren.length === 0) {
             bodyChildren.push(React.createElement('div', {
               key: 'empty',
@@ -1248,8 +1338,7 @@ window.__ModuleLoader__.load({
             }, [
               React.createElement('div', { key: 'head', className: 'dshSessionInbox_panelHead' }, [
                 React.createElement('h2', { key: 'title', className: 'dshSessionInbox_panelTitle' }, t('title')),
-                React.createElement('span', { key: 'hint', className: 'dshSessionInbox_panelHint' },
-                  total > 0 ? total + ' ' + t('pending') : t('none')),
+                React.createElement('span', { key: 'hint', className: 'dshSessionInbox_panelHint' }, said.hint),
                 React.createElement('button', {
                   key: 'close',
                   type: 'button',
@@ -1268,8 +1357,8 @@ window.__ModuleLoader__.load({
             className: 'dshSessionInbox_fab'
               + (open === true ? ' dshSessionInbox_fabOpen' : '')
               + (dragging === true ? ' dshSessionInbox_fabDragging' : ''),
-            title: t('title') + ' · ' + t('drag'),
-            'aria-label': total > 0 ? t('title') + ', ' + total + ' ' + t('pending') : t('title'),
+            title: name + ' · ' + t('drag'),
+            'aria-label': name,
             'aria-expanded': open === true ? 'true' : 'false',
             onPointerDown: onPointerDown,
             onPointerMove: onPointerMove,
