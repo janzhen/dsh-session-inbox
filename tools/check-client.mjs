@@ -311,11 +311,14 @@ function loadPlugin(options) {
   vm.runInThisContext(readFileSync(CLIENT_PATH, 'utf8'), { filename: 'client.js' });
   if (captured === undefined) throw new Error('the bundle registered no factory');
   // Shipped artwork is faked as a marker component: enough to prove which path the
-  // plugin takes, without reimplementing the icon set in the harness. The dock
-  // draws its row marks from `StateDot` and nothing else.
+  // plugin takes, without reimplementing the icon set in the harness. The dock draws
+  // its dot states from `StateDot` and its pinned mark from `IconPinFillRegular`.
   const artwork = options !== undefined && options.bareArtwork === true ? {} : {
     StateDot: function StateDot(props) {
       return React.createElement('span', { 'data-shipped': 'state-dot', 'data-state': props.state, 'data-appearance': props.appearance });
+    },
+    IconPinFillRegular: function IconPinFillRegular(props) {
+      return React.createElement('svg', { 'data-shipped': 'pin', width: props.size, height: props.size, className: props.className });
     },
   };
   const required = [];
@@ -652,11 +655,15 @@ ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-unread: var(--dsw-alias-s
 ok(ruleHas('.dshSessionInbox_markWait', 'background: var(--dshSessionInbox-wait)'), 'the row mark reads the same waiting colour');
 ok(ruleHas('.dshSessionInbox_markUnread', 'background: var(--dshSessionInbox-unread)'), 'the row mark reads the same finished colour');
 // The drawer is the one mark with two jobs, and they want different greys. The panel's
-// fallback ring imitates the platform's own hollow step, so it stays the neutral that
-// step is drawn in; the button's dot is picked for weight on a 44px disc and is the
+// pinned mark is the platform's own pin glyph, so it takes the ink the Session list
+// draws that glyph in; the button's dot is picked for weight on a 44px disc and is the
 // base palette's cool grey, which is one value in both schemes.
-ok(ruleHas('.dshSessionInbox_markPinned', 'border: 1.5px solid var(--dsw-alias-label-tertiary)'), "the pinned row mark keeps the platform's own neutral, not the button's grey");
-ok(ruleHas('.dshSessionInbox_markPinned', 'background: transparent'), 'and it stays hollow, the way that step is drawn');
+ok(ruleHas('.dshSessionInbox_pin', 'color: var(--dsw-alias-label-caption)'), "the pinned row mark takes the ink the Session list draws its pin in, not the button's grey");
+ok(ruleHas('.dshSessionInbox_pin', 'flex: none'), 'and it holds its own size on the row line');
+// The hollow step the pinned row used to wear is gone with the shape it borrowed: the
+// platform draws that circle for a checklist step that has not run, which is the one
+// thing a pinned row is not.
+ok(sheet().includes('dshSessionInbox_markPinned') === false, 'no rule draws the borrowed pending step any more');
 // A turn in flight and a pinned drawer get no rule here at all: neither is a type
 // the count can wear, because neither is a backlog for the number to claim.
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
@@ -819,14 +826,17 @@ const markSlotOf = (id) => {
 const marks = (id) => drawDeep(markSlotOf(id).props.children[0], 2);
 const markOf = (id) => [marks(id).props['data-state'], marks(id).props['data-appearance']];
 
-// Every state wears the platform's own vocabulary, the same one the Session list
-// draws: a pin is the hollow pending step, a finished turn is done, a turn in
-// flight is the spinner, and something waiting on the user is attention.
+// Every row wears the platform's own vocabulary, the same one the Session list
+// draws: a pinned row wears the platform's pin glyph — pinning is a decision, not a
+// state — a finished turn is done, a turn in flight is the spinner, and something
+// waiting on the user is attention.
 live.workspaces = workspaceSnapshot(['a', 'd']);
 live.status = statuses({ b: { completionUnread: true }, c: { running: true } });
 root.flush();
 tree = root.render();
-eq(markOf('a'), ['idle', 'step'], 'a pinned row wears the platform hollow pending step');
+const pinnedMark = marks('a');
+eq(pinnedMark.props['data-shipped'], 'pin', 'a pinned row wears the platform pin mark, not a state dot');
+eq([pinnedMark.props.width, pinnedMark.props.className], [14, 'dshSessionInbox_pin'], "and takes the size the Session list draws it at with the ink the panel names for it");
 eq(markOf('b'), ['done', 'dot'], 'a finished session wears the platform done state');
 eq(markOf('c'), ['ongoing', 'dot'], 'a running session wears the platform spinner, as the Session list does');
 
@@ -845,10 +855,12 @@ root.flush();
 tree = root.render();
 eq(markOf('a'), ['warning', 'dot'], 'a session waiting on you wears the platform attention state');
 
-// The same four rows in a composition whose artwork module lacks `StateDot`. Three
-// of them are the same dot in the same colour; the running one has to stay a
-// spinner, because motion is most of what separates a turn in flight from the
-// drawer's hollow ring.
+// The same four rows in a composition whose artwork module is missing entirely. The
+// dot states keep the same dot in the same colour and the running one has to stay a
+// spinner, because motion is most of what separates a turn in flight from a state
+// dot — but the pinned row falls back to the panel's own copy of the platform's pin
+// rather than to any state shape, because a pin is what that icon means everywhere
+// else in the app.
 const bareDockPlugin = loadPlugin({ bareArtwork: true });
 const bareDockBooth = booth(bareDockPlugin, 'row marks, artwork missing');
 const bareLive = {
@@ -865,7 +877,14 @@ const bareMarkOf = (id) => drawDeep(bareSlotOf(id).props.children[0], 3);
 
 eq(bareMarkOf('a').props.className, 'dshSessionInbox_mark dshSessionInbox_markWait', 'without the primitive a waiting row keeps the shipped attention colour');
 eq(bareMarkOf('b').props.className, 'dshSessionInbox_mark dshSessionInbox_markUnread', 'without the primitive a finished row keeps the shipped done colour');
-eq(bareMarkOf('d').props.className, 'dshSessionInbox_mark dshSessionInbox_markPinned', 'without the primitive a pinned row keeps the shipped hollow step');
+const barePin = bareMarkOf('d');
+eq(barePin.type, 'svg', 'without the primitive a pinned row still draws a pin rather than a state dot');
+eq([barePin.props.className, barePin.props.width, barePin.props.viewBox], ['dshSessionInbox_pin', 14, '0 0 16 16'], "the fallback pin repeats the shipped icon's 14px edge, its 16-unit box and the panel's ink");
+eq(barePin.props.children.map((path) => path.props.d), [
+  'M9.96976 1.70572L13.1554 3.93629L10.9019 8.12317L11.5158 11.605L10.7192 12.7427L2.52767 7.00693L3.3243 5.86922L6.80612 5.25528L9.96976 1.70572Z',
+  'M6.05285 9.47511C6.27284 9.16094 6.70586 9.08458 7.02003 9.30457C7.3342 9.52455 7.41055 9.95757 7.19057 10.2717L3.98587 14.4708L3.21223 13.9291L6.05285 9.47511Z',
+], 'the fallback pin repeats the shipped geometry, both the shaded body and the needle');
+eq(barePin.props.children.map((path) => path.props.fill), ['currentColor', 'currentColor'], 'and paints both paths in the ink the class hands it');
 const bareSpinner = bareMarkOf('c');
 eq(bareSpinner.type, 'svg', 'without the primitive a running row still draws a spinner rather than a second grey dot');
 eq([bareSpinner.props.width, bareSpinner.props.viewBox], [14, '0 0 24 24'], 'the fallback spinner repeats the shipped 14px edge and 24-unit box');

@@ -157,23 +157,34 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_row { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border: none; border-radius: 8px; background: transparent; cursor: pointer; }
 .dshSessionInbox_row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dshSessionInbox_row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
-/* The row marks are StateDot's, so these classes only stand in for a
-   composition whose artwork module lacks that primitive. */
+/* The dot states are StateDot's, so these classes only stand in for a composition
+   whose artwork module lacks that primitive. A pinned row is not one of them: it
+   wears the platform's pin glyph, which has a rule of its own below. */
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .dshSessionInbox_markWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_markUnread { background: var(--dshSessionInbox-unread); }
-/* A pinned row's fallback ring imitates the platform's own hollow step, so it takes
-   the neutral that step is drawn in — not the cooler grey the button's drawer mark
-   uses, which is picked for weight on a 44px disc and would all but vanish here. */
-.dshSessionInbox_markPinned { background: transparent; border: 1.5px solid var(--dsw-alias-label-tertiary); }
 /* The catch-all for a row state this build does not know, which no group produces
    today: a neutral disc is the honest thing to draw when nothing else fits. */
 .dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }
+/* The pinned row's mark, and the one row mark that is not a state. The platform
+   already has a glyph for exactly this fact, and the Session list draws it — at
+   14px, in the caption ink — on every row the user pinned. The panel wears the same
+   glyph at the same size, so one fact comes out one way in both surfaces, and the
+   state column never has to answer "pinned" with a shape the app uses for something
+   else: the hollow step this row wore before is the platform's pending checklist
+   step, which says "not done yet" about the one group of rows the user has decided
+   is asking nothing at all.
+   The ink is the caption's rather than the tertiary the state fallbacks take: this
+   mark reports a decision nobody is being asked about, and the caption is the
+   theme's quietest label — the very ink the Session list draws this glyph in. The
+   class carries the shipped icon's colour, and the panel's own copy of its geometry
+   reads the same class. */
+.dshSessionInbox_pin { flex: none; color: var(--dsw-alias-label-caption); }
 /* The running mark's own spinner, for a composition whose artwork module lacks
    StateDot. It repeats that primitive's ongoing drawing — the same 24-unit
    geometry, 1.5s period and dash cycle — because a solid dot here would read as
-   the drawer's hollow step, not as a turn in flight. The reduced-motion stop is
-   the primitive's too. */
+   one more state dot, not as a turn in flight. The reduced-motion stop is the
+   primitive's too. */
 .dshSessionInbox_spinner { flex: none; color: var(--dsw-alias-label-tertiary); }
 .dshSessionInbox_spinnerMotion { transform-origin: center; animation: dshSessionInboxSpin 1.5s linear infinite; }
 .dshSessionInbox_spinnerTrack { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: 0.25; }
@@ -773,25 +784,25 @@ window.__ModuleLoader__.load({
          * One row's state mark, on the platform's own state vocabulary: the shipped
          * `StateDot` carries the same meanings the Session list uses — amber while
          * something waits on the user, a spinner while a turn runs, green when a
-         * turn finished unread. A pinned Session is neither finished nor in flight,
-         * so it wears the primitive's hollow pending step. Everything below is only
-         * for a composition whose artwork module lacks the primitive, and it repeats
-         * the shipped drawing rather than inventing a second look: the same colours
-         * and shapes, and `SpinnerGlyph` keeps the motion too.
+         * turn finished unread. A pinned Session is none of those: pinning is the
+         * user's own decision that a Session is not asking anything, so it wears the
+         * platform's pin glyph instead — see `RowMark`. Everything below is only for
+         * a composition whose artwork module lacks the primitive, and it repeats the
+         * shipped drawing rather than inventing a second look: the same colours and
+         * shapes, and `SpinnerGlyph` keeps the motion too.
          */
         const ROW_MARK = {
           wait: { state: 'warning', appearance: 'dot' },
           unread: { state: 'done', appearance: 'dot' },
           run: { state: 'ongoing', appearance: 'dot' },
-          pinned: { state: 'idle', appearance: 'step' },
         };
 
         /**
          * The running mark's own spinner. The primitive's ongoing state is the one
          * mark that is not a dot, and motion is most of what says so: a solid disc in
-         * its place would read as the drawer's own pending step, which the row
-         * already has a mark for. So this repeats the shipped drawing — the same
-         * 24-unit ring, 2-unit stroke and 1.5s period, at the same 14px edge.
+         * its place would read as one more state dot, which says nothing about a turn
+         * in flight. So this repeats the shipped drawing — the same 24-unit ring,
+         * 2-unit stroke and 1.5s period, at the same 14px edge.
          */
         function SpinnerGlyph(props) {
           const size = typeof props.size === 'number' ? props.size : 14;
@@ -808,18 +819,60 @@ window.__ModuleLoader__.load({
           ]));
         }
 
+        /**
+         * The pinned mark's own pin, for a composition whose artwork module lacks
+         * `IconPinFillRegular`. It repeats that icon's drawing — the same 16-unit
+         * box, the same two paths, the same one-unit join on the shaded body — because
+         * a pinned row has to come out as a pin in either composition: falling back to
+         * a disc, or to any shape the app uses for a state, would leave the one row
+         * mark that is not a state looking like one. The ink comes from the class,
+         * which is the class the shipped glyph is given too.
+         */
+        function PinGlyph(props) {
+          const size = typeof props.size === 'number' ? props.size : 14;
+          return React.createElement('svg', {
+            className: 'dshSessionInbox_pin',
+            width: size,
+            height: size,
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            strokeWidth: 1,
+            'aria-hidden': 'true',
+            focusable: 'false',
+          }, [
+            React.createElement('path', {
+              key: 'body',
+              d: 'M9.96976 1.70572L13.1554 3.93629L10.9019 8.12317L11.5158 11.605L10.7192 12.7427L2.52767 7.00693L3.3243 5.86922L6.80612 5.25528L9.96976 1.70572Z',
+              fill: 'currentColor',
+              stroke: 'currentColor',
+              strokeLinejoin: 'round',
+            }),
+            React.createElement('path', {
+              key: 'needle',
+              d: 'M6.05285 9.47511C6.27284 9.16094 6.70586 9.08458 7.02003 9.30457C7.3342 9.52455 7.41055 9.95757 7.19057 10.2717L3.98587 14.4708L3.21223 13.9291L6.05285 9.47511Z',
+              fill: 'currentColor',
+            }),
+          ]);
+        }
+
         function RowMark(props) {
           const mark = ROW_MARK[props.state];
           const ShippedStateDot = primitive('StateDot');
           let glyph;
-          if (ShippedStateDot !== undefined && mark !== undefined) {
+          if (props.state === 'pinned') {
+            // The platform's own mark for a pinned row, at the size the Session list
+            // draws it, carrying the ink that mark is drawn in there.
+            const ShippedPin = primitive('IconPinFillRegular');
+            glyph = ShippedPin === undefined
+              ? React.createElement(PinGlyph, { size: 14 })
+              : React.createElement(ShippedPin, { size: 14, className: 'dshSessionInbox_pin' });
+          } else if (ShippedStateDot !== undefined && mark !== undefined) {
             glyph = React.createElement(ShippedStateDot, { state: mark.state, appearance: mark.appearance });
           } else if (props.state === 'run') {
             glyph = React.createElement(SpinnerGlyph, { size: 14 });
           } else {
             const fallback = props.state === 'wait' ? 'dshSessionInbox_markWait'
-              : props.state === 'unread' ? 'dshSessionInbox_markUnread'
-                : props.state === 'pinned' ? 'dshSessionInbox_markPinned' : 'dshSessionInbox_markOther';
+              : props.state === 'unread' ? 'dshSessionInbox_markUnread' : 'dshSessionInbox_markOther';
             glyph = React.createElement('span', { className: 'dshSessionInbox_mark ' + fallback, 'aria-hidden': 'true' });
           }
           // The slot is what the row's flex line measures: the spinner's 14px and the
