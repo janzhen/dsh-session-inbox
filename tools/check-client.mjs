@@ -8,26 +8,27 @@
  * `client.js` run unmodified:
  *
  *   - `window.__ModuleLoader__`, `document`, `localStorage` and the event targets
- *     the bundle touches — the storage document is a tripwire rather than a
- *     dependency: the plugin owns no state, so it must never open one;
+ *     the bundle touches — the storage document is a watched ledger rather than a
+ *     convenience: the plugin owns exactly one document, the recent list, and the
+ *     ledger is how "exactly one, read once, written only on a real change" is
+ *     held to;
  *   - a hook runtime that renders a component function again on demand, which is
  *     how a test changes the fakes it feeds in and asks for another pass;
  *   - a `ctx` that records slot registrations, injections, dictionaries, host
  *     lookups and the effects `apply()` installs.
  *
  * What it checks: the single registration and its absent inject face, the
- * dictionaries, how the drawer reads the runtime's pin set through the standard
- * `useWorkspaces` prop (an unanswered snapshot files nothing, a ready one files
- * the pins in pin order), group precedence and the pinned row's mark, the
- * count's type and number — and the sentence the panel head, the tooltip and the
- * accessible name share — with the pinned drawer kept out of that number, the
- * bare dot the button draws in the number's place, the running wash's showing
- * state and the stylesheet facts behind it, and the measured panel placement. It
- * does not check pixels or real app integration — that stays with the browser.
- * The wash is the clearest example of that line: this harness can prove the class
- * is on the button exactly when a Session is running and that the rule it names
- * is the accent at one strength on one period, and it cannot prove the result
- * reads as "in flight" to anyone looking at it.
+ * dictionaries, admission and the notice rule behind the recent list, the cap that
+ * list keeps and the panel's own ceiling over it, what archiving and clearing each
+ * do to it, the one document it is kept in, group precedence and every row mark,
+ * the count's type and number — and the sentence the panel head, the tooltip and
+ * the accessible name share — with the recent list kept out of that number, the
+ * running wash's showing state and the stylesheet facts behind it, and the measured
+ * panel placement. It does not check pixels or real app integration — that stays
+ * with the browser. The wash is the clearest example of that line: this harness can
+ * prove the class is on the button exactly when a Session is running and that the
+ * rule it names is the accent at one strength on one period, and it cannot prove
+ * the result reads as "in flight" to anyone looking at it.
  *
  * Run: node tools/check-client.mjs
  */
@@ -38,6 +39,8 @@ import vm from 'node:vm';
 
 const CLIENT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client.js');
 const DOCK_SLOT = 'shell.overlay';
+/** The one document the plugin keeps: the recent list's ordered identities. */
+const RECENT_KEY = 'dsh-session-inbox:recent';
 
 let checks = 0;
 let failures = 0;
@@ -217,9 +220,10 @@ function useViewport(width, height) {
 // ---------------------------------------------------------------------------
 
 /**
- * A storage document that logs every touch. The plugin keeps no state of its
- * own, so the sections below assert this log stays empty: one `getItem` here
- * would mean a second, staler copy of the runtime's pin set had appeared.
+ * A storage document that logs every touch. The plugin owns exactly one document —
+ * the recent list's ordered identities — so the sections below read this ledger
+ * rather than treating it as scenery: which keys were opened, how many times, and
+ * what was written are all part of what is being checked.
  */
 function createStorage(seed) {
   const map = new Map(Object.entries(seed === undefined ? {} : seed));
@@ -311,14 +315,11 @@ function loadPlugin(options) {
   vm.runInThisContext(readFileSync(CLIENT_PATH, 'utf8'), { filename: 'client.js' });
   if (captured === undefined) throw new Error('the bundle registered no factory');
   // Shipped artwork is faked as a marker component: enough to prove which path the
-  // plugin takes, without reimplementing the icon set in the harness. The dock draws
-  // its dot states from `StateDot` and its pinned mark from `IconPinFillRegular`.
+  // plugin takes, without reimplementing the icon set in the harness. Every row mark
+  // the dock draws comes from `StateDot`, including the recent list's idle step.
   const artwork = options !== undefined && options.bareArtwork === true ? {} : {
     StateDot: function StateDot(props) {
       return React.createElement('span', { 'data-shipped': 'state-dot', 'data-state': props.state, 'data-appearance': props.appearance });
-    },
-    IconPinFillRegular: function IconPinFillRegular(props) {
-      return React.createElement('svg', { 'data-shipped': 'pin', width: props.size, height: props.size, className: props.className });
     },
   };
   const required = [];
@@ -378,10 +379,11 @@ function registrationOf(registrations, slot) {
  * every occupant, so there is no inject face to pull and no second seat to share
  * anything with.
  * @param label - section heading, or undefined for a silent booth.
+ * @param seed - what the page's storage already held at load, keyed by storage key.
  */
-function booth(plugin, label) {
+function booth(plugin, label, seed) {
   if (label !== undefined) console.log('\n# ' + label);
-  const storage = createStorage();
+  const storage = createStorage(seed);
   useStorage(storage);
   const record = createCtx();
   plugin.exports.apply(record.ctx);
@@ -413,14 +415,14 @@ function snapshot(rows, phase = 'ready') {
 
 /**
  * A workspace snapshot shaped the way the runtime hands one to the root hook the
- * dock reads the pin set through. `pinnedSessionIds` is the registry-global pin
- * set in pin order, most recently pinned first.
+ * dock reads the archive set through. `archivedSessionIds` is the registry-global
+ * archive set, which is the one membership this panel filters on.
  */
-function workspaceSnapshot(pinnedSessionIds, extra) {
+function workspaceSnapshot(archivedSessionIds, extra) {
   return Object.assign({
     phase: 'ready',
     state: 'idle',
-    pinnedSessionIds,
+    archivedSessionIds,
     archivedSessionIds: [],
   }, extra);
 }
@@ -497,7 +499,9 @@ function badgeOf(tree) {
   return { text: textOf(nodes[0]), className: nodes[0].props.className };
 }
 
-/** The drawer's own corner mark, or null when the button wears a number instead. */
+/** Whether the button wears a corner mark that is not a number. There is no such
+ * mark any more — the corner holds a number or nothing — so every check that reads
+ * this is asserting its absence, which is the point of keeping it. */
 function dotNode(tree) {
   return findAll(tree, (node) => node.props.className === 'dshSessionInbox_dockDot')[0] ?? null;
 }
@@ -530,6 +534,17 @@ function hintOf(tree) {
   const nodes = findAll(tree, (node) => node.props.className === 'dshSessionInbox_panelHint');
   if (nodes.length === 0) throw new Error('the panel rendered no head line');
   return textOf(nodes[0]);
+}
+
+/** The recent rows a dock draws, with its panel opened if it was shut. */
+function recentRowsOf(root) {
+  return rowsOf(readGroups(openedTree(root)), 'recent');
+}
+
+/** The identities one page's memory document holds. The shape is JSON because that
+ * is the whole of what is stored: ordered identities and nothing else. */
+function rememberedIn(booth) {
+  return JSON.parse(booth.storage.getItem(RECENT_KEY) ?? '[]');
 }
 
 /** The tree with the panel open, whatever state the previous case left behind. */
@@ -584,8 +599,13 @@ function drawDeep(element, depth = 2) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Wiring: one seat, the dictionaries, the stylesheet, no state of its own.
+// 1. Wiring: one seat, the dictionaries, the stylesheet, one document of its own.
 // ---------------------------------------------------------------------------
+
+/** The page's storage holding one recent list, as a previous page load left it. */
+function seedRecent(ids) {
+  return { [RECENT_KEY]: JSON.stringify(ids) };
+}
 
 const plugin = loadPlugin();
 const base = booth(plugin, 'wiring');
@@ -603,20 +623,24 @@ eq(base.record.labels, [
   'session-inbox: stylesheet',
   'session-inbox: overlay entry',
 ], 'apply installs two dictionaries, one stylesheet and one seat, and nothing else');
-eq(base.storage.touched, [], 'apply opens no storage document: the plugin keeps no state of its own');
-ok(plugin.listeners.length === 0, 'apply installs no listener at all: there is no second copy of the pin set to keep in step');
+// The plugin owns exactly one document, and it reads it once, before the first
+// render — the panel's opening paint has to carry the list already — and writes
+// nothing until a catalog moment has actually changed it.
+eq(base.storage.touched, ['getItem ' + RECENT_KEY], 'apply reads its one document, and touches no other');
+ok(plugin.listeners.length === 0, 'apply installs no listener at all: there is no second copy of the recent list to keep in step');
 
 eq(base.record.dictionaries['sessionInbox:zh'].close, '关闭收件箱', 'the zh dictionary is registered under the plugin namespace');
 
 for (const locale of ['zh', 'en']) {
   const dict = base.record.dictionaries['sessionInbox:' + locale];
   ok(dict !== undefined, locale + ' dictionary is registered');
-  eq(typeof dict.pinned === 'string' && dict.pinned !== '', true, locale + ' dictionary names the pinned drawer');
+  eq(typeof dict.recent === 'string' && dict.recent !== '', true, locale + ' dictionary names the recent list');
+  eq(dict.pinned, undefined, locale + ' dictionary drops the pinned drawer');
   eq([dict.later, dict.laterAdd, dict.laterRemove].every((value) => value === undefined), true, locale + ' dictionary drops the three deferral words');
 }
 
-eq(base.record.dictionaries['sessionInbox:zh'].pinned, '置顶', 'the zh dictionary names the drawer 置顶');
-eq(base.record.dictionaries['sessionInbox:en'].pinned, 'Pinned', 'the en dictionary names the drawer Pinned');
+eq(base.record.dictionaries['sessionInbox:zh'].recent, '最近', 'the zh dictionary names the list 最近');
+eq(base.record.dictionaries['sessionInbox:en'].recent, 'Recent', 'the en dictionary names the list Recent');
 
 ok(plugin.document.head.children.length === 1, 'apply installs one document-level stylesheet');
 ok(plugin.document.head.children[0].attributes['data-plugin-css'] === 'dsh-session-inbox', 'the stylesheet is tagged for its owner');
@@ -654,17 +678,17 @@ ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-wait: var(--dsw-alias-sta
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-unread: var(--dsw-alias-state-success-primary)'), 'the dock names the finished colour');
 ok(ruleHas('.dshSessionInbox_markWait', 'background: var(--dshSessionInbox-wait)'), 'the row mark reads the same waiting colour');
 ok(ruleHas('.dshSessionInbox_markUnread', 'background: var(--dshSessionInbox-unread)'), 'the row mark reads the same finished colour');
-// The drawer is the one mark with two jobs, and they want different greys. The panel's
-// pinned mark is the platform's own pin glyph, so it takes the ink the Session list
-// draws that glyph in; the button's dot is picked for weight on a 44px disc and is the
-// base palette's cool grey, which is one value in both schemes.
-ok(ruleHas('.dshSessionInbox_pin', 'color: var(--dsw-alias-label-caption)'), "the pinned row mark takes the ink the Session list draws its pin in, not the button's grey");
-ok(ruleHas('.dshSessionInbox_pin', 'flex: none'), 'and it holds its own size on the row line');
-// The hollow step the pinned row used to wear is gone with the shape it borrowed: the
-// platform draws that circle for a checklist step that has not run, which is the one
-// thing a pinned row is not.
-ok(sheet().includes('dshSessionInbox_markPinned') === false, 'no rule draws the borrowed pending step any more');
-// A turn in flight and a pinned drawer get no rule here at all: neither is a type
+// The recent row's mark is the panel's own base rule rather than a class of its own:
+// a Session with nothing to report has no state to name, and `StateDot`'s idle step
+// is that same neutral token, so a second rule would only restate it.
+ok(ruleHas('.dshSessionInbox_mark', 'background: var(--dsw-alias-state-idle-primary)'), 'the base mark is the platform idle step, which is what a recent row wears');
+ok(sheet().includes('dshSessionInbox_markIdle') === false, 'and no rule restates that token under a second name');
+// The pin set's mark is gone with the pin set: no glyph, no borrowed checklist step,
+// and nothing left naming a pin in the stylesheet at all.
+for (const gone of ['dshSessionInbox_pin', 'dshSessionInbox_dockDot', 'dshSessionInbox_markPinned', 'IconPinFillRegular']) {
+  ok(sheet().includes(gone) === false, 'no rule survives for the pinned row mark: ' + gone);
+}
+// A turn in flight and the recent list get no rule here at all: neither is a type
 // the count can wear, because neither is a backlog for the number to claim.
 eq(countVariants().map((line) => line.slice(0, line.indexOf(' '))),
   ['.dshSessionInbox_dockCountWait', '.dshSessionInbox_dockCountUnread'],
@@ -676,12 +700,9 @@ ok(ruleHas('.dshSessionInbox_dockCountUnread', 'background: var(--dshSessionInbo
 // leave the digits at 2:1 in one of them.
 ok(ruleHas('.dshSessionInbox_dock', '--dshSessionInbox-ink: #0f1115'), 'the count ink is frozen, because its fills do not flip with the theme');
 ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), 'the count reads that one ink');
-// The drawer's mark on the button: the number's corner holds either a figure or
-// this dot, never both, so the two can never be read as one statement.
-ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px') && ruleHas('.dshSessionInbox_dockDot', 'top: -3px; right: -3px'), "the dot sits in the number's own corner, so the two can never stand side by side");
-// One corner, one box: the mark that stands there borrows the count's height rather
-// than naming one of its own, so the button cannot resize with what it is holding.
-eq(declared('.dshSessionInbox_dockDot', 'height'), declared('.dshSessionInbox_dockCount', 'height'), "the dot stands in the count's own box, not a size of its own");
+// The corner holds one mark, and it is the number: the recent list is not something
+// owed, so there is nothing else for the corner to draw.
+ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px'), 'the number sits in the button corner it declares');
 // The running wash is the button's own material rather than a third thing the
 // corner could hold. It names the system accent at one fixed strength, turns on a
 // period of its own, and is always mounted so the turn is continuous; only the
@@ -693,29 +714,21 @@ ok(ruleHas('.dshSessionInbox_wash', 'opacity: 0') && ruleHas('.dshSessionInbox_w
 ok(cssRule('.dshSessionInbox_wash').includes('transition: opacity 240ms'), 'the wash arrives over a fade rather than a jump');
 ok(ruleHas('.dshSessionInbox_wash', 'z-index: -1'), 'the wash sits over the fill and under everything the button draws on top of itself');
 ok(cssRule('.dshSessionInbox_wash').includes('pointer-events: none'), 'the wash never takes a pointer from the drag handle it covers');
-// The number and the dot opt out of the app's superellipse because each is a
-// small round mark. The wash must not: it has to be the button's own shape, and
-// pinning it to a circle would leave the lobes short of the disc on its diagonals.
+// The number opts out of the app's superellipse because it is a small pill. The
+// wash must not: it has to be the button's own shape, and pinning it to a circle
+// would leave the lobes short of the disc on its diagonals.
 ok(cssRule('.dshSessionInbox_wash').includes('corner-shape') === false, "the wash takes the button's own corner shape rather than pinning a circle inside it");
 ok(sheet().includes('.dshSessionInbox_wash { animation: none; }'), 'the wash keeps its shape and loses its turn for a reader who asked for less motion');
-ok(declared('.dshSessionInbox_dockDot', 'height') !== undefined, 'and that box is a size the stylesheet actually declares');
-ok(ruleHas('.dshSessionInbox_dockDot', 'border-radius: 50%'), 'the dot is a round disc, not a figure in a pill');
 // The app paints every corner as a superellipse — `--dsw-corner-shape` on `:root`,
 // applied to `*` under `@supports` — and a radius alone cannot hold a shape against
-// that. Both marks declare a round one, so both opt back out, the way the app's own
-// round controls do; without this the dot is a squircle and the pill's ends square off.
+// that. The number declares a round one, so it opts back out the way the app's own
+// round controls do; without this the pill's ends square off.
 ok(ruleHas('.dshSessionInbox_dockCount', 'corner-shape: round'), 'the number opts out of the app-wide superellipse, so it stays the pill its radius declares');
-ok(ruleHas('.dshSessionInbox_dockDot', 'corner-shape: round'), 'and the drawer dot stays the circle its radius declares, for the same reason');
-// Neither mark draws a rim. The theme's rim token is a translucent ink built for glass
+// The number draws no rim. The theme's rim token is a translucent ink built for glass
 // surfaces, and on a mark it can only composite with what it encloses — so it either
-// whispers, or draws nothing at all when the fill is that same ink. Each fill is the
-// whole mark instead, and each stands off the button by itself.
+// whispers, or draws nothing at all when the fill is that same ink. The fill is the
+// whole mark instead, and it stands off the button by itself.
 eq(declared('.dshSessionInbox_dockCount', 'border'), undefined, 'the number draws no rim');
-eq(declared('.dshSessionInbox_dockDot', 'border'), undefined, 'and the drawer dot draws none either');
-// The drawer's fill is a static grey rather than a state colour or the scheme's own
-// tertiary: one value in both schemes, so the mark reads the same either way, and light
-// enough on the light disc that a mark nobody is asking about carries no weight.
-ok(ruleHas('.dshSessionInbox_dockDot', 'background: var(--dsw-static-neutral-bluish-400)'), 'the dot is a static grey, one value in both schemes, not a state colour');
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
@@ -727,95 +740,394 @@ ok(cssRule('.dshSessionInbox_panel').includes('min-width: 280px'), 'a short inbo
 ok(cssRule('.dshSessionInbox_panel').includes('max-width: min(420px, calc(100vw - 32px))'), 'one long title cannot turn the card into a banner, or outgrow the window');
 
 // ---------------------------------------------------------------------------
-// 2. The pin set: the runtime's own, read through a standard prop.
+// 2. Admission: what gets remembered, and when it is news.
 //
-// The drawer is the runtime's pin set and nothing else. The dock reads it
-// through `useWorkspaces`, the same kind of standard prop `useSessions` already
-// is, and keeps no copy: a snapshot that cannot answer means "unknown", which
-// files nothing rather than filing an empty drawer.
+// A Session is remembered the moment it is *noticed* — the first time it appears
+// in one of the live groups — and re-entering after having left is a fresh notice,
+// which puts it back at the front. Merely still being there is not: a running turn
+// holds a Session in its group for minutes on end, and re-dating the list on every
+// message would make its order mean nothing.
 // ---------------------------------------------------------------------------
 
-const pinBooth = booth(plugin, 'the pin set');
-const pinLive = {
-  // The pin order is the only order the drawer uses, so the fixture makes it the
-  // opposite of the recency order: 'b' was pinned last, though 'a' changed later.
-  sessions: snapshot([session('a', { updatedAt: 5000 }), session('b', { updatedAt: 1000 })]),
+const admitBooth = booth(plugin, 'admission and the notice');
+const admitLive = {
+  sessions: snapshot([session('a', { updatedAt: 5000 }), session('b', { updatedAt: 4000 }), session('c', { updatedAt: 3000 })]),
   status: statuses({}),
-  workspaces: workspaceSnapshot(['b', 'a']),
+  workspaces: workspaceSnapshot([]),
 };
-const pinRoot = dockRoot(pinBooth.dock, pinLive);
-/** The drawer's rows at this moment, with the card open so the groups exist. */
-const pinnedRows = () => rowsOf(readGroups(openedTree(pinRoot)), 'pinned');
+const admitRoot = dockRoot(admitBooth.dock, admitLive);
+const admitRecent = () => recentRowsOf(admitRoot);
+const remembered = () => rememberedIn(admitBooth);
+/** Move the fixture to another catalog moment and let the dock settle on it. */
+const moment = (status, sessions) => {
+  if (sessions !== undefined) admitLive.sessions = sessions;
+  admitLive.status = status;
+  admitRoot.flush();
+};
 
-eq(pinnedRows(), ['b:pinned', 'a:pinned'], "the drawer reads in the runtime's own pin order, most recently pinned first, not by recency");
+// Nothing is live yet, so the list is empty and stays empty: an idle Session in
+// the catalog is not something the user has been asked about.
+eq(admitRecent(), [], 'a Session that has never been live is not remembered');
+eq(remembered(), [], 'and nothing is written for it');
 
-// A snapshot that has not arrived is not an empty pin set: the drawer files nothing
-// rather than reading the model's starting placeholder as an answer. A stream that
-// failed is the other case — by then the set it carries is Host-confirmed, and the
-// model keeps its last projection visible, so the inbox keeps drawing it.
-pinLive.workspaces = workspaceSnapshot(['b', 'a'], { phase: 'pending' });
-eq(pinnedRows(), [], 'a snapshot that has not answered files nothing as pinned');
-pinLive.workspaces = workspaceSnapshot(['b', 'a'], { state: 'error' });
-eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'a dead stream keeps the set the host already confirmed on screen');
-pinLive.workspaces = null;
-eq(pinnedRows(), [], 'a missing snapshot files nothing as pinned');
-pinLive.workspaces = workspaceSnapshot(undefined);
-eq(pinnedRows(), [], 'a snapshot carrying no pin array files nothing as pinned');
-pinLive.workspaces = workspaceSnapshot(['b', 'a']);
-eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'the drawer comes back with the snapshot, without a reload');
+// 'b' starts running: it is noticed, and it is remembered.
+moment(statuses({ b: { running: true } }));
+eq(admitRecent(), [], 'a Session that is live is in its own group, not in the recent list');
+eq(remembered(), ['b'], 'but it is remembered the moment it is noticed');
 
-// The pin set is the runtime's data, and this plugin may only read it.
-pinLive.workspaces = workspaceSnapshot(['b', 'a', 'b']);
-eq(pinnedRows(), ['b:pinned', 'a:pinned'], 'a repeated identity files one row, on its first mention');
-const pins = ['b', 'ghost'];
-pinLive.workspaces = workspaceSnapshot(pins);
-eq(pinnedRows(), ['b:pinned'], 'a pin for a Session the catalog does not carry draws no row');
-ok(pinLive.workspaces.pinnedSessionIds === pins, "the very array the snapshot handed over is still the runtime's own");
-eq(pinBooth.storage.touched, [], 'reading the pin set opens no storage document, because the plugin keeps no copy of it');
+// 'a' starts waiting on the user. It joins at the front, because it is the later
+// notice.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { running: true } }));
+eq(remembered(), ['a', 'b'], 'a second Session noticed later takes the front');
+
+// 'b' stops running and is not unread either — the moment between a turn ending
+// and its result being marked. It leaves every group, so it is out of the dock's
+// live set while staying in the memory.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } } }));
+eq(remembered(), ['a', 'b'], 'a Session that stops running is still remembered, and nothing moves');
+eq(admitRecent(), ['b:idle'], 'it is the recent list that keeps it on screen: this is the row the drawer exists for');
+
+// 'b' finishes unread: it has come back into the groups after having left them,
+// which is a fresh notice, so it overtakes 'a' — even though it never left the list.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true } }));
+eq(remembered(), ['b', 'a'], 'a Session that comes back into a group is news again, and goes to the front');
+
+// 'b' is read, so it leaves every group again. Its place is untouched by going quiet.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } } }));
+eq(admitRecent(), ['b:idle'], 'the finished-and-read Session is the one the recent list exists to keep');
+eq(remembered(), ['b', 'a'], 'and its place is untouched by going quiet');
+
+// The same two catalog moments again, with nothing changed in between. A turn in
+// flight holds its Session in `running` for minutes on end, and the list must not
+// re-date itself on every render of it.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } } }));
+eq(remembered(), ['b', 'a'], 'a catalog moment that changed nothing moves nothing');
+
+// 'b' runs again — the user replied — so it is news once more.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { running: true } }));
+eq(remembered(), ['b', 'a'], 'a Session returning to running is news, and it is already at the front');
+
+// 'c' is noticed for the first time, and takes the front.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { running: true }, c: { completionUnread: true } }));
+eq(remembered(), ['c', 'b', 'a'], 'a newly noticed Session enters at the front');
+
+// A Session that leaves the catalog entirely is still remembered, and comes back
+// into the list when the catalog carries it again: this is a memory of identities,
+// not a projection of the catalog.
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, c: { completionUnread: true } }),
+  snapshot([session('a', { updatedAt: 5000 }), session('c', { updatedAt: 3000 })]));
+eq(remembered(), ['c', 'b', 'a'], 'a Session dropping out of the catalog does not drop out of the memory');
+eq(admitRecent(), [], 'and it draws no row while there is nothing to draw it from');
+
+moment(statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, c: { completionUnread: true } }),
+  snapshot([session('a', { updatedAt: 5000 }), session('b', { updatedAt: 4000 }), session('c', { updatedAt: 3000 })]));
+eq(remembered(), ['c', 'b', 'a'], 'its place is kept exactly where it was, rather than re-noticed on the way back');
+eq(admitRecent(), ['b:idle'], 'and it draws its row again');
 
 // ---------------------------------------------------------------------------
-// 3. Groups and the badge.
+// 2b. A move between groups is a notice.
+//
+// The rule is about *which* group a Session is in, not merely whether it is in one:
+// a Session that finishes its turn while another keeps asking has moved house, and
+// that is the runtime telling the user something they have not seen. Measured on the
+// union of the groups instead, this moment is invisible — nothing entered or left —
+// and the Session that just finished stays wherever it happened to be.
+// ---------------------------------------------------------------------------
+
+const moveBooth = booth(plugin, 'a move between groups', seedRecent(['a', 'b']));
+const moveLive = {
+  sessions: snapshot([session('a', { updatedAt: 5000 }), session('b', { updatedAt: 4000 })]),
+  status: statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const moveRoot = dockRoot(moveBooth.dock, moveLive);
+const moveRemembered = () => rememberedIn(moveBooth);
+
+moveRoot.flush();
+eq(moveRemembered(), ['a', 'b'], 'both Sessions are live and remembered, the waiting one in front');
+moveLive.status = statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true } });
+moveRoot.flush();
+eq(moveRemembered(), ['b', 'a'], 'a Session that finishes while another is still asking is news, and takes the front');
+
+// Staying put is still not a notice: the same two groups, reported again.
+moveLive.status = statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true } });
+moveRoot.flush();
+eq(moveRemembered(), ['b', 'a'], 'and holding the same two groups moves nothing');
+
+// ---------------------------------------------------------------------------
+// 3. The recent list and the one document it keeps.
+// ---------------------------------------------------------------------------
+
+const recentBooth = booth(plugin, 'the recent list', seedRecent(['old-b', 'old-a']));
+const recentLive = {
+  sessions: snapshot([
+    session('old-a', { updatedAt: 900 }),
+    session('old-b', { updatedAt: 800 }),
+    // Running on load, so the boot pass notices it: it is one of the Sessions the
+    // user had going, which is exactly what the recent list is for.
+    session('live-c', { updatedAt: 700, running: true }),
+    // Idle and never noticed by this page: it is in the catalog, and that is all.
+    session('idle-d', { updatedAt: 600 }),
+    session('gone-e', { updatedAt: 500 }),
+  ]),
+  status: statuses({ 'live-c': { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const recentRoot = dockRoot(recentBooth.dock, recentLive);
+const recentRows = () => recentRowsOf(recentRoot);
+/** What the recent list's own document holds, read back through JSON. */
+const storedRecent = () => JSON.parse(recentBooth.storage.getItem(RECENT_KEY) ?? 'null');
+
+recentRows();
+eq(recentBooth.storage.touched, ['getItem ' + RECENT_KEY, 'setItem ' + RECENT_KEY],
+  'the recent list reads and writes exactly one document, and it is its own');
+eq(storedRecent(), ['live-c', 'old-b', 'old-a'], 'the boot pass files the Session it finds running ahead of the ones it was already holding');
+eq(recentBooth.storage.touched.includes('removeItem ' + RECENT_KEY), false, 'a shorter list is written, never a removal');
+eq(recentBooth.storage.touched.includes('clear'), false, 'the plugin clears nothing: the document is not its to empty');
+eq(recentRows(), ['old-b:idle', 'old-a:idle'], 'the restored Sessions draw as recent rows, most recent first');
+eq(recentRows().includes('live-c:idle'), false, 'and the one that is running draws in its own group rather than twice');
+
+// A document holding more than the cap is trimmed to it on the way in, rather than
+// being drawn long: the cap is a property of the memory, not of the next write.
+const overBooth = booth(plugin, undefined, seedRecent(['x0', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8', 'x9', 'x10', 'x11']));
+const overIds = Array.from({ length: 12 }, (_, at) => 'x' + at);
+const overRoot = dockRoot(overBooth.dock, {
+  sessions: snapshot(overIds.map((id, at) => session(id, { updatedAt: 9000 - at }))),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+});
+const overRows = recentRowsOf(overRoot);
+eq(rememberedIn(overBooth), overIds.slice(0, 10), 'a document longer than the cap is trimmed to the ten most recent it holds');
+
+// A document this build cannot read is not a document to repair: a first run, a
+// value another build wrote, a hand-edited string — all of them read as "nothing
+// remembered", and the page goes on working with a list in memory.
+for (const [payload, label] of [
+  ['not json at all', 'a document holding something that is not JSON'],
+  ['{"recent":["a"]}', 'a document holding an object rather than a list'],
+  ['"a string"', 'a document holding a bare string'],
+]) {
+  const boothFor = booth(plugin, undefined, { [RECENT_KEY]: payload });
+  const liveFor = { sessions: snapshot([session('a')]), status: statuses({ a: { running: true } }), workspaces: workspaceSnapshot([]) };
+  const rowsFor = recentRowsOf(dockRoot(boothFor.dock, liveFor));
+  eq(rowsFor, [], label + ' remembers nothing, rather than being rendered');
+}
+
+// ---------------------------------------------------------------------------
+// 3b. The cap: ten remembered, and the eleventh oldest is forgotten.
+// ---------------------------------------------------------------------------
+
+const capBooth = booth(plugin, 'the recent list is capped');
+const capIds = Array.from({ length: 14 }, (_, at) => 's' + String(at).padStart(2, '0'));
+const capLive = {
+  sessions: snapshot(capIds.map((id, at) => session(id, { updatedAt: 5000 - at }))),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+};
+const capRoot = dockRoot(capBooth.dock, capLive);
+const capRemembered = () => rememberedIn(capBooth);
+/** Notice one more Session than the cap, newest last, so the order is unambiguous. */
+for (const id of capIds) {
+  capLive.status = statuses({ [id]: { running: true } });
+  capRoot.flush();
+}
+
+capRoot.flush();
+eq(capRemembered().length, 10, 'the list remembers ten Sessions and no more');
+eq(capRemembered(), capIds.slice(4).reverse(), 'and it is the four oldest notices that fall off, not the four least recently rendered');
+
+// Every Session goes quiet at once. The recent list is the only group left, so it
+// is also where the panel's own ceiling shows: ten remembered, ten drawn, and the
+// four the cap forgot are simply gone.
+capLive.status = statuses({});
+capRoot.flush();
+const capTree = openedTree(capRoot);
+eq(readGroups(capTree).recent.length, 10, 'letting every Session go quiet leaves exactly the ten remembered ones');
+eq(groupOrder(capTree), ['recent'], 'and the recent group is the panel, under its own heading');
+eq(readGroups(capTree).recent[0], 's13:idle', 'the most recent notice leads, where the last Session to run was');
+
+// ---------------------------------------------------------------------------
+// 3c. Archive: a filed Session is never remembered, and leaves when it is filed.
+// ---------------------------------------------------------------------------
+
+const archBooth = booth(plugin, 'archiving a Session');
+const archLive = {
+  sessions: snapshot([session('a', { updatedAt: 3000 }), session('b', { updatedAt: 2000 })]),
+  status: statuses({ a: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const archRoot = dockRoot(archBooth.dock, archLive);
+const archRemembered = () => rememberedIn(archBooth);
+
+eq(archRemembered(), ['a'], 'a running Session is remembered');
+archLive.workspaces = workspaceSnapshot([], { archivedSessionIds: ['a'] });
+archRoot.flush();
+eq(archRemembered(), [], 'filing that Session takes it out of the memory, and off the list');
+archLive.workspaces = workspaceSnapshot([], { archivedSessionIds: ['a', 'b'] });
+archLive.status = statuses({ b: { running: true } });
+archRoot.flush();
+eq(archRemembered(), [], 'and an archived Session is never noticed in the first place, however live it is');
+
+// A snapshot that cannot answer is not an empty archive: nothing is filtered on a
+// set nobody has confirmed, so a reconnect does not blink rows away and back.
+archLive.workspaces = workspaceSnapshot([], { phase: 'pending' });
+archLive.status = statuses({ a: { completionUnread: true } });
+archRoot.flush();
+eq(archRemembered(), ['a'], 'an unanswered archive snapshot filters nothing back in either');
+archLive.workspaces = workspaceSnapshot([], { archivedSessionIds: ['a'] });
+archRoot.flush();
+eq(archRemembered(), [], 'and the filter applies again the moment the snapshot can answer');
+
+// Unarchiving does not put it back — that would be filing being undone by the
+// archive set rather than by a notice — but the next notice does, so a Session the
+// user restores and works in becomes reachable again.
+const unBooth = booth(plugin, 'unarchiving a Session');
+const unLive = {
+  sessions: snapshot([session('u')]),
+  status: statuses({ u: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const unRoot = dockRoot(unBooth.dock, unLive);
+const unRemembered = () => rememberedIn(unBooth);
+
+unRoot.flush();
+eq(unRemembered(), ['u'], 'a running Session is remembered');
+unLive.workspaces = workspaceSnapshot([], { archivedSessionIds: ['u'] });
+unRoot.flush();
+eq(unRemembered(), [], 'filing it takes it out');
+unLive.workspaces = workspaceSnapshot([], { archivedSessionIds: [] });
+unLive.status = statuses({});
+unRoot.flush();
+eq(unRemembered(), [], 'unarchiving it while it is quiet does not put it back on its own');
+eq(recentRowsOf(unRoot), [], 'so it draws no recent row either');
+unLive.status = statuses({ u: { running: true } });
+unRoot.flush();
+eq(unRemembered(), ['u'], 'but the next notice does, because that is what the memory is made of');
+unLive.status = statuses({});
+unRoot.flush();
+eq(recentRowsOf(unRoot), ['u:idle'], 'and the way back to it is there once it stops');
+
+// ---------------------------------------------------------------------------
+// 3d. Clearing: the one thing the user does to the recent list itself.
+//
+// A cleared Session is gone, and stays gone while nothing about it changes — which
+// is the whole point, since the Sessions worth clearing are the ones still running.
+// It comes back the moment it is noticed again, because that is a new event and not
+// a quieter rendering of the old one. Clearing is not archiving: it touches this
+// plugin's own memory and nothing the runtime owns.
+// ---------------------------------------------------------------------------
+
+const clearBooth = booth(plugin, 'clearing a recent row', seedRecent(['b', 'a']));
+const clearLive = {
+  sessions: snapshot([session('a', { updatedAt: 3000 }), session('b', { updatedAt: 2000 })]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+};
+const clearRoot = dockRoot(clearBooth.dock, clearLive);
+const clearTree = () => openedTree(clearRoot);
+const clearRemembered = () => rememberedIn(clearBooth);
+/** The clear control one row draws, or undefined when it draws none. */
+const clearButtonOf = (id) => {
+  const row = rowElement(clearTree(), id);
+  if (row === undefined) return undefined;
+  const children = createRoot(row.type, row.props).render().props.children;
+  return children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_clear');
+};
+/** Press it the way a click does, with the event a real click would carry. */
+const pressClear = (id) => {
+  let stopped = 0;
+  clearButtonOf(id).props.onClick({ stopPropagation() { stopped += 1; } });
+  clearRoot.flush();
+  return stopped;
+};
+
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['b:idle', 'a:idle'], 'both remembered Sessions draw before anything is cleared');
+ok(clearButtonOf('b') !== undefined, 'a recent row carries its own clear control');
+eq(clearButtonOf('b').props['aria-label'], 'remove', 'and names it through the dictionary, with the row it belongs to');
+eq(clearButtonOf('b').props.title, 'b'.toUpperCase(), 'the title is the row it would remove, so a hover explains itself');
+
+const stopped = pressClear('b');
+eq(stopped, 1, 'the control stops the click from reaching the row, so clearing is not also opening');
+eq(clearRoot.render().props.children.length >= 0, true, 'and nothing about the dock threw on the way');
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['a:idle'], 'the cleared row leaves the panel');
+eq(clearRemembered(), ['a'], 'and leaves the memory');
+
+// Rendering again while nothing has changed spends nothing at all. This is the case
+// the one-shot rule is for: the Session is cleared, the catalog keeps reporting the
+// same facts about it, and the clear has to survive every one of those renders.
+clearRoot.flush();
+clearRoot.flush();
+eq(clearRemembered(), ['a'], 'a clear is not spent by renders, however many happen while nothing changes');
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['a:idle'], 'nor does the cleared row walk back in meanwhile');
+
+// A new notice is what brings it back, and "starts running" is one: the Session has
+// left every group and come back into a different one, which is the user being told
+// something they have not seen. It draws in its own group rather than the recent
+// list — a live Session is never listed twice — but it is remembered again, so the
+// way back to it survives the moment it goes quiet.
+clearLive.status = statuses({ b: { running: true } });
+clearRoot.flush();
+eq(rowsOf(readGroups(clearTree()), 'running'), ['b:run'], 'a cleared Session that starts running draws in the running group');
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['a:idle'], 'and not in the recent list beside it');
+eq(clearRemembered(), ['b', 'a'], 'but it is remembered again, because starting to run is a fresh notice');
+
+// And so it is still reachable when it goes quiet, which is the whole point of the
+// list: the Session the user cleared and then worked in comes back as a way back.
+clearLive.status = statuses({});
+clearRoot.flush();
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['b:idle', 'a:idle'], 'and it draws its recent row once it stops, most recent first');
+
+// Clearing the last remembered Session leaves an empty list, not a broken one.
+pressClear('a');
+eq(rowsOf(readGroups(clearTree()), 'recent'), ['b:idle'], 'clearing another Session leaves the rest alone');
+pressClear('b');
+eq(rowsOf(readGroups(clearTree()), 'recent'), [], 'clearing them all leaves the recent group gone');
+eq(clearRemembered(), [], 'with nothing left in the memory either');
+
+// ---------------------------------------------------------------------------
+// 4. Groups: precedence, the recent list, and the panel's own ceiling.
 // ---------------------------------------------------------------------------
 
 const groupsBooth = booth(plugin, 'groups');
 const live = {
   sessions: snapshot([session('a'), session('b'), session('c'), session('d')]),
   status: statuses({ b: { completionUnread: true }, c: { running: true } }),
-  workspaces: workspaceSnapshot(['d', 'c', 'a']),
+  workspaces: workspaceSnapshot([]),
 };
 const root = dockRoot(groupsBooth.dock, live);
 
+// 'b' and 'c' are live, so they are noticed. 'a' and 'd' are not, so they are not.
 root.flush();
 let tree = pressFab(root);
 let groups = readGroups(tree);
-eq(rowsOf(groups, 'pinned'), ['d:pinned', 'a:pinned'], 'pinned idle sessions fill the drawer, in pin order');
-eq(rowsOf(groups, 'running'), ['c:run'], 'a pinned session that is running shows as running instead');
-eq(rowsOf(groups, 'unread'), ['b:unread'], 'a finished session stays in its own group');
-eq(badgeOf(tree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the finished one and not the drawer, and takes the finished colour, under its one count style');
+eq(rowsOf(groups, 'recent'), [], 'nothing is remembered yet beyond the two live Sessions');
+eq(rowsOf(groups, 'running'), ['c:run'], 'a live Session shows in its own group');
+eq(rowsOf(groups, 'unread'), ['b:unread'], 'a finished turn stays in its own group');
+eq(badgeOf(tree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the badge counts the finished one and nothing else, under its one count style');
 const tray = glyphOf(tree);
 eq(tray.props.strokeWidth / Number(tray.props.viewBox.split(' ')[2]), 1 / 16, 'the floating button glyph keeps the shipped 1-in-16 stroke weight');
 
-live.status = statuses({ a: { completionUnread: true }, c: { running: true }, d: { pendingInteraction: { key: 'k', kind: 'question', sessionId: 'd' } } });
+// 'b' leaves the live groups and comes back unread, so it is news again and takes
+// the front from 'c'. Then both go quiet and the list is the two of them.
+live.status = statuses({ c: { running: true } });
 root.flush();
-groups = readGroups(root.render());
-eq(rowsOf(groups, 'pinned'), [], 'nothing stays in the drawer once another state applies');
-eq(rowsOf(groups, 'unread'), ['a:unread'], 'a pinned session that finishes unread shows as unfinished');
-eq(rowsOf(groups, 'running'), ['c:run'], 'a pinned session that runs again shows as running');
-eq(rowsOf(groups, 'waiting'), ['d:wait'], 'a pinned session that asks something shows as waiting');
-eq(badgeOf(root.render()), { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' }, 'the count is the same whatever is pending, running and pinned sessions stay uncounted, and the waiting row wins the colour');
-
+live.status = statuses({ b: { completionUnread: true }, c: { running: true } });
+root.flush();
 live.status = statuses({});
 root.flush();
 groups = readGroups(root.render());
-eq(rowsOf(groups, 'pinned'), ['d:pinned', 'c:pinned', 'a:pinned'], 'the pins file back into the drawer once the other states clear, still in the runtime order');
+eq(rowsOf(groups, 'recent'), ['b:idle', 'c:idle'], 'the two Sessions that went quiet fill the recent list, the later notice first');
+eq(rowsOf(groups, 'waiting'), [], 'and nothing is left waiting');
 
-// With one row of every kind present, the panel's group order is the one the
-// plugin's own docs claim: waiting, unread, pinned, running.
-live.workspaces = workspaceSnapshot(['a', 'd']);
+// 'a' and 'd' are noticed too, so the panel now has one row of every kind. The
+// order is the one the user acts in: what is asking, what finished, what is
+// running, and last the way back.
+live.status = statuses({ a: { running: true }, d: { running: true } });
+root.flush();
 live.status = statuses({ b: { completionUnread: true }, c: { running: true }, d: { pendingInteraction: { key: 'k', kind: 'question', sessionId: 'd' } } });
 root.flush();
 tree = root.render();
-eq(groupOrder(tree), ['waiting', 'unread', 'pinned', 'running'], 'the panel reads waiting, then unread, then pinned, then running');
+eq(groupOrder(tree), ['waiting', 'unread', 'running', 'recent'], 'the panel reads waiting, then unread, then running, then recent');
 eq(rowElement(tree, 'a').props.row.laterAt, undefined, 'a row carries no deferral timestamp any more');
 /** The mark slot one row draws, through the row component and the mark component. */
 const markSlotOf = (id) => {
@@ -827,24 +1139,20 @@ const marks = (id) => drawDeep(markSlotOf(id).props.children[0], 2);
 const markOf = (id) => [marks(id).props['data-state'], marks(id).props['data-appearance']];
 
 // Every row wears the platform's own vocabulary, the same one the Session list
-// draws: a pinned row wears the platform's pin glyph — pinning is a decision, not a
-// state — a finished turn is done, a turn in flight is the spinner, and something
-// waiting on the user is attention.
-live.workspaces = workspaceSnapshot(['a', 'd']);
-live.status = statuses({ b: { completionUnread: true }, c: { running: true } });
-root.flush();
-tree = root.render();
-const pinnedMark = marks('a');
-eq(pinnedMark.props['data-shipped'], 'pin', 'a pinned row wears the platform pin mark, not a state dot');
-eq([pinnedMark.props.width, pinnedMark.props.className], [14, 'dshSessionInbox_pin'], "and takes the size the Session list draws it at with the ink the panel names for it");
+// draws: a finished turn is done, a turn in flight is the spinner, something
+// waiting on the user is attention, and a quiet recent row is the neutral idle step
+// rather than a shape of its own.
 eq(markOf('b'), ['done', 'dot'], 'a finished session wears the platform done state');
 eq(markOf('c'), ['ongoing', 'dot'], 'a running session wears the platform spinner, as the Session list does');
+eq(markOf('a'), ['idle', 'dot'], 'a recent row wears the platform idle state, which is a dot like the rest');
+ok(ruleHas('.dshSessionInbox_mark', 'background: var(--dsw-alias-state-idle-primary)'), 'and the panel names that idle mark with the platform state token, not a colour of its own');
 
 // The platform draws its ongoing state as a 14px ring where every solid state is a
 // 10px dot, so the mark owns a fixed slot: the artwork keeps its own size and the
 // row's title still starts on one column whichever mark precedes it.
 eq(markSlotOf('b').props.className, 'dshSessionInbox_markSlot', 'a finished row draws its dot inside the mark slot');
 eq(markSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'a running row draws its wider spinner inside that same slot');
+eq(markSlotOf('a').props.className, 'dshSessionInbox_markSlot', 'a recent row draws its idle dot inside that same slot, so the quiet rows keep the loud rows’ column');
 const slotRule = cssRule('.dshSessionInbox_markSlot');
 ok(slotRule !== undefined && slotRule.includes('width: 14px') && slotRule.includes('height: 14px'), 'the slot is one fixed size, so a wider mark cannot move the title');
 ok(slotRule.includes('flex: none'), 'a long title cannot squeeze the slot');
@@ -855,20 +1163,53 @@ root.flush();
 tree = root.render();
 eq(markOf('a'), ['warning', 'dot'], 'a session waiting on you wears the platform attention state');
 
+// ---------------------------------------------------------------------------
+// 4b. The panel's ceiling: ten rows, spent in the order the groups are read.
+//
+// The backlog is what the ceiling exists to protect, so it is spent first: with
+// twelve Sessions asking, the ten most recently changed are the ten that show, and
+// everything below them — the recent list, and then the running group — is what
+// gives way. An empty group costs nothing.
+// ---------------------------------------------------------------------------
+
+const ceilingBooth = booth(plugin, 'the panel ceiling');
+const ceilingIds = Array.from({ length: 12 }, (_, at) => 'w' + String(at).padStart(2, '0'));
+const ceilingLive = {
+  // The catalog is in ascending recency order, so the newest waiting row is the
+  // last one in the list — which is the one the ceiling must keep.
+  sessions: snapshot(ceilingIds.map((id, at) => session(id, { updatedAt: 1000 + at }))),
+  status: statuses(Object.fromEntries(ceilingIds.map((id) => [id, { pendingInteraction: { key: 'k', kind: 'question', sessionId: id } }]))),
+  workspaces: workspaceSnapshot([]),
+};
+const ceilingRoot = dockRoot(ceilingBooth.dock, ceilingLive);
+
+const ceilingTree = openedTree(ceilingRoot);
+const ceilingGroups = readGroups(ceilingTree);
+const ceilingShown = groupOrder(ceilingTree).reduce((total, label) => total + readGroups(ceilingTree)[label].length, 0);
+eq(ceilingShown, 10, 'the panel draws ten rows and no more');
+eq(groupOrder(ceilingTree), ['waiting'], 'a backlog that fills the ceiling is the whole panel: the recent list and the running group give way entirely');
+eq(ceilingGroups.waiting[0], 'w11:wait', 'the most recently changed Session leads');
+eq(ceilingGroups.waiting[9], 'w02:wait', 'and the ceiling cuts the oldest two, not the newest');
+
+// "Show more" is not a feature of this panel, but a wrong number would be: the
+// group heading reports what it draws, not what it holds.
+const heading = findAll(ceilingTree, (node) => node.props.className === 'dshSessionInbox_groupHead')[0];
+eq(textOf(heading.props.children[1]), '10', 'the group heading counts the rows it draws rather than the rows it holds');
+
 // The same four rows in a composition whose artwork module is missing entirely. The
 // dot states keep the same dot in the same colour and the running one has to stay a
 // spinner, because motion is most of what separates a turn in flight from a state
-// dot — but the pinned row falls back to the panel's own copy of the platform's pin
-// rather than to any state shape, because a pin is what that icon means everywhere
-// else in the app.
+// dot — including the quiet one the recent list wears, which is still a dot and must
+// not become a shape of its own.
 const bareDockPlugin = loadPlugin({ bareArtwork: true });
-const bareDockBooth = booth(bareDockPlugin, 'row marks, artwork missing');
+const bareDockBooth = booth(bareDockPlugin, 'row marks, artwork missing', seedRecent(['d']));
 const bareLive = {
   sessions: snapshot([session('a'), session('b'), session('c'), session('d')]),
   status: statuses({ a: { pendingInteraction: { key: 'k', kind: 'approval', sessionId: 'a' } }, b: { completionUnread: true }, c: { running: true } }),
-  workspaces: workspaceSnapshot(['d']),
+  workspaces: workspaceSnapshot([]),
 };
-const bareTree = pressFab(dockRoot(bareDockBooth.dock, bareLive));
+const bareRoot = dockRoot(bareDockBooth.dock, bareLive);
+const bareTree = pressFab(bareRoot);
 const bareSlotOf = (id) => {
   const row = rowElement(bareTree, id);
   return drawDeep(createRoot(row.type, row.props).render().props.children[0], 1);
@@ -877,14 +1218,9 @@ const bareMarkOf = (id) => drawDeep(bareSlotOf(id).props.children[0], 3);
 
 eq(bareMarkOf('a').props.className, 'dshSessionInbox_mark dshSessionInbox_markWait', 'without the primitive a waiting row keeps the shipped attention colour');
 eq(bareMarkOf('b').props.className, 'dshSessionInbox_mark dshSessionInbox_markUnread', 'without the primitive a finished row keeps the shipped done colour');
-const barePin = bareMarkOf('d');
-eq(barePin.type, 'svg', 'without the primitive a pinned row still draws a pin rather than a state dot');
-eq([barePin.props.className, barePin.props.width, barePin.props.viewBox], ['dshSessionInbox_pin', 14, '0 0 16 16'], "the fallback pin repeats the shipped icon's 14px edge, its 16-unit box and the panel's ink");
-eq(barePin.props.children.map((path) => path.props.d), [
-  'M9.96976 1.70572L13.1554 3.93629L10.9019 8.12317L11.5158 11.605L10.7192 12.7427L2.52767 7.00693L3.3243 5.86922L6.80612 5.25528L9.96976 1.70572Z',
-  'M6.05285 9.47511C6.27284 9.16094 6.70586 9.08458 7.02003 9.30457C7.3342 9.52455 7.41055 9.95757 7.19057 10.2717L3.98587 14.4708L3.21223 13.9291L6.05285 9.47511Z',
-], 'the fallback pin repeats the shipped geometry, both the shaded body and the needle');
-eq(barePin.props.children.map((path) => path.props.fill), ['currentColor', 'currentColor'], 'and paints both paths in the ink the class hands it');
+eq(bareMarkOf('d').props.className, 'dshSessionInbox_mark', 'without the primitive a recent row falls to the base mark, which is the neutral idle dot');
+ok(ruleHas('.dshSessionInbox_mark', 'background: var(--dsw-alias-state-idle-primary)'), 'and that base mark carries the platform idle token rather than a colour of its own');
+eq(bareMarkOf('d').props.className.includes('markOther'), false, 'so it does not wear the catch-all meant for a state this build cannot name');
 const bareSpinner = bareMarkOf('c');
 eq(bareSpinner.type, 'svg', 'without the primitive a running row still draws a spinner rather than a second grey dot');
 eq([bareSpinner.props.width, bareSpinner.props.viewBox], [14, '0 0 24 24'], 'the fallback spinner repeats the shipped 14px edge and 24-unit box');
@@ -899,17 +1235,17 @@ ok(bareSheet().includes('prefers-reduced-motion'), 'the fallback spinner stops f
 eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback spinner sits in the same slot, so the title column still holds');
 
 // ---------------------------------------------------------------------------
-// 3b. The count: one number, one type.
+// 8. The count: one number, one type.
 //
-// The number is the actionable backlog — waiting and finished — because a turn
-// in flight needs nothing from the user and a pinned Session was put aside by
-// their own hand. Running is reported after the number rather than counted in
-// it, and the drawer never joins it at all: it shows as a bare dot in the
-// number's place. The panel's head, the button's tooltip and its accessible name
-// all read one sentence, so they are checked together. The one surface running
-// does own is the button's material, so each case carries the wash's showing
-// state too — and because these cases run with the card open, that state is also
-// where "opening the panel does not quiet the button" is held.
+// The number is the actionable backlog — waiting and finished — because a turn in
+// flight needs nothing from the user. Running is reported after the number rather
+// than counted in it, and the recent list joins neither the number nor the button's
+// own name: a way back to a Session that has stopped asking is not something owed.
+// The panel's head, the button's tooltip and its accessible name all read one
+// sentence, so they are checked together. The one surface running does own is the
+// button's material, so each case carries the wash's showing state too — and because
+// these cases run with the card open, that state is also where "opening the panel
+// does not quiet the button" is held.
 // ---------------------------------------------------------------------------
 
 const signalBooth = booth(plugin, 'the count');
@@ -919,15 +1255,22 @@ const approval = (id) => ({ pendingInteraction: { key: 'k', kind: 'approval', se
 const MANY = Array.from({ length: 100 }, (_, at) => 'many' + at);
 const HALF = Array.from({ length: 60 }, (_, at) => 'half' + at);
 const OTHERS = Array.from({ length: 60 }, (_, at) => 'other' + at);
-const HELD = Array.from({ length: 60 }, (_, at) => 'held' + at);
+const QUIET = Array.from({ length: 60 }, (_, at) => 'quiet' + at);
 const unreadAll = (ids) => Object.fromEntries(ids.map((id) => [id, { completionUnread: true }]));
 const waitingAll = (ids) => Object.fromEntries(ids.map((id) => [id, approval(id)]));
 
-/** One case: the rows, their statuses, the pins, and what each surface says. */
+/** One case: the rows, their statuses, what is filed, and what each surface says. */
 function signalCase(entry) {
   signalLive.sessions = snapshot(entry.rows.map((id) => session(id)));
+  signalLive.workspaces = workspaceSnapshot([], { archivedSessionIds: entry.archived });
+  // A case may name Sessions that have already been and gone: they run first, so
+  // they are noticed and remembered, and then the case's own statuses take over.
+  if (entry.remembered !== undefined) {
+    const running = Object.fromEntries(entry.remembered.map((id) => [id, { running: true }]));
+    signalLive.status = statuses(Object.assign({}, entry.status, running));
+    signalRoot.flush();
+  }
   signalLive.status = statuses(entry.status);
-  signalLive.workspaces = workspaceSnapshot(entry.pinned);
   signalRoot.flush();
   const tree = openedTree(signalRoot);
   const fab = fabOf(tree);
@@ -938,26 +1281,25 @@ function signalCase(entry) {
     label: fab.props['aria-label'],
     title: fab.props.title,
     wash: washOf(tree),
+    recent: rowsOf(readGroups(tree), 'recent'),
   };
 }
 
 const SIGNALS = [
   {
-    what: 'a waiting session outranks a finished one, a pinned one and two turns in flight',
-    rows: ['w', 'f', 'p', 'r1', 'r2'],
+    what: 'a waiting session outranks a finished one and two turns in flight',
+    rows: ['w', 'f', 'r1', 'r2'],
     status: { w: approval('w'), f: { completionUnread: true }, r1: { running: true }, r2: { running: true } },
-    pinned: ['p'],
     badge: { text: '2', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
     dot: false,
     hint: '2 pending, 2 running',
-    label: 'title, 2 pending, 1 waiting, 1 unread, 1 pinned, 2 running',
+    label: 'title, 2 pending, 1 waiting, 1 unread, 2 running',
     wash: { on: true, hidden: true },
   },
   {
     what: 'a finished session takes the count once nothing waits',
     rows: ['f'],
     status: { f: { completionUnread: true } },
-    pinned: [],
     badge: { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
     dot: false,
     hint: '1 pending',
@@ -965,32 +1307,9 @@ const SIGNALS = [
     wash: { on: false, hidden: true },
   },
   {
-    what: 'a pinned session alone is held, not counted, so the button draws the drawer dot instead of a number',
-    rows: ['p'],
-    status: {},
-    pinned: ['p'],
-    badge: null,
-    dot: true,
-    hint: 'none',
-    label: 'title, 1 pinned',
-    wash: { on: false, hidden: true },
-  },
-  {
-    what: 'the dot stands while a turn runs beside the drawer, which is reported and never counted',
-    rows: ['p', 'r'],
-    status: { r: { running: true } },
-    pinned: ['p'],
-    badge: null,
-    dot: true,
-    hint: 'none, 1 running',
-    label: 'title, 1 pinned, 1 running',
-    wash: { on: true, hidden: true },
-  },
-  {
-    what: 'turns in flight alone leave nothing to count, so there is no count and no dot',
+    what: 'turns in flight alone leave nothing to count, so the corner stays bare',
     rows: ['r1', 'r2', 'r3'],
     status: { r1: { running: true }, r2: { running: true }, r3: { running: true } },
-    pinned: [],
     badge: null,
     dot: false,
     hint: 'none, 3 running',
@@ -998,10 +1317,9 @@ const SIGNALS = [
     wash: { on: true, hidden: true },
   },
   {
-    what: 'nothing pending, pinned or running leaves no count and no mark at all',
+    what: 'nothing pending, running or filed leaves no count and no mark at all',
     rows: [],
     status: {},
-    pinned: [],
     badge: null,
     dot: false,
     hint: 'none',
@@ -1012,7 +1330,6 @@ const SIGNALS = [
     what: 'the number is capped where it is drawn and where it is spoken',
     rows: MANY,
     status: unreadAll(MANY),
-    pinned: [],
     badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
     dot: false,
     hint: '99+ pending',
@@ -1023,7 +1340,6 @@ const SIGNALS = [
     what: 'the cap starts one past ninety-nine',
     rows: MANY.slice(0, 99),
     status: unreadAll(MANY.slice(0, 99)),
-    pinned: [],
     badge: { text: '99', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
     dot: false,
     hint: '99 pending',
@@ -1034,7 +1350,6 @@ const SIGNALS = [
     what: 'a group stays under the cap while the two of them together are capped',
     rows: HALF.concat(OTHERS),
     status: Object.assign(waitingAll(HALF), unreadAll(OTHERS)),
-    pinned: [],
     badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountWait' },
     dot: false,
     hint: '99+ pending',
@@ -1042,15 +1357,22 @@ const SIGNALS = [
     wash: { on: false, hidden: true },
   },
   {
-    what: 'the drawer never joins a capped number, however many rows it holds',
-    rows: MANY.concat(HELD),
+    what: 'the recent list never joins a capped number, however many quiet Sessions it holds',
+    rows: MANY.concat(QUIET),
+    // The quiet ones run first and then stop, so they are noticed and remembered.
+    // The hundred unread ones are what the number counts. Being remembered is not
+    // something owed, so none of it reaches the number or the button's own name.
+    remembered: QUIET,
     status: unreadAll(MANY),
-    pinned: HELD,
     badge: { text: '99+', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' },
     dot: false,
     hint: '99+ pending',
-    label: 'title, 99+ pending, 99+ unread, 60 pinned',
+    label: 'title, 99+ pending, 99+ unread',
     wash: { on: false, hidden: true },
+    // Ten is the panel's ceiling and every one of them is an unread row, so the
+    // recent list is what gives way. That it holds sixty rows is a separate fact,
+    // and the one this case is named for.
+    recent: [],
   },
 ];
 
@@ -1061,131 +1383,139 @@ for (const entry of SIGNALS) {
   eq(said.hint, entry.hint, entry.what + ' — the panel head');
   eq(said.label, entry.label, entry.what + ' — the button name');
   eq(said.title, entry.label + ' · drag', entry.what + ' — the tooltip is the same sentence');
+  if (entry.recent !== undefined) {
+    eq(said.recent, entry.recent, entry.what + ' — the recent rows');
+  }
   // The wash is not part of the sentence: it is the material saying the one thing
   // neither the number nor the dot can. These cases run with the card open, so it
   // is also where "opening the panel does not quiet the button" is held.
   eq(said.wash, entry.wash, entry.what + ' — the running wash');
 }
 
+// The corner holds one mark and never two: with no number to draw it stays bare,
+// because the recent list is not a backlog and so has nothing to say up there.
+const quietOnly = booth(plugin, undefined, seedRecent(['q']));
+const quietTree = openedTree(dockRoot(quietOnly.dock, {
+  sessions: snapshot([session('q')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+}));
+eq(rowsOf(readGroups(quietTree), 'recent'), ['q:idle'], 'a remembered Session that is not live draws its recent row');
+eq(badgeOf(quietTree), null, 'and it is still not a number: the corner counts what is owed');
+eq(dotNode(quietTree), null, 'nor does it bring back the drawer dot the pin set used to wear');
+
 // ---------------------------------------------------------------------------
-// 4. The drawer is derived and read-only: the catalog draws the rows, the
-// runtime owns the array, and this plugin owns nothing to prune.
+// 9. What the memory does with a catalog that moves under it: an identity outlives
+// the row it came from, and only filing a Session away prunes it.
 // ---------------------------------------------------------------------------
 
-const goneBooth = booth(plugin, 'a pin outlives its catalog entry');
-const gonePins = ['keep', 'gone'];
+const goneBooth = booth(plugin, 'a remembered Session outlives its catalog entry');
 const goneLive = {
-  sessions: snapshot([session('keep'), session('gone')]),
-  status: statuses({}),
-  workspaces: workspaceSnapshot(gonePins),
+  sessions: snapshot([session('keep', { running: true }), session('gone', { running: true })]),
+  status: statuses({ keep: { running: true }, gone: { running: true } }),
+  workspaces: workspaceSnapshot([]),
 };
 const goneRoot = dockRoot(goneBooth.dock, goneLive);
-eq(rowsOf(readGroups(pressFab(goneRoot)), 'pinned'), ['keep:pinned', 'gone:pinned'], 'both pins draw while the catalog still carries them');
-goneLive.sessions = snapshot([session('keep')]);
+const goneRemembered = () => rememberedIn(goneBooth);
+const goneRecent = () => recentRowsOf(goneRoot);
+
+eq(goneRemembered(), ['keep', 'gone'], 'the memory holds both Sessions while the catalog carries them');
+// They are running, so they draw in the running group rather than the recent list.
+eq(goneRecent(), [], 'and neither of them draws a recent row while it is still live');
+
+goneLive.sessions = snapshot([session('keep', { running: true })]);
+goneLive.status = statuses({ keep: { running: true } });
 goneRoot.flush();
-eq(rowsOf(readGroups(goneRoot.render()), 'pinned'), ['keep:pinned'], 'a Session leaving the catalog takes its row out of the drawer');
-eq(goneLive.workspaces.pinnedSessionIds, ['keep', 'gone'], "and the runtime's own array is untouched, because there is no plugin-side copy to prune");
-ok(goneLive.workspaces.pinnedSessionIds === gonePins, 'the same array object comes back, never a rebuilt or trimmed one');
-eq(goneBooth.storage.touched, [], "nor is any of it written into a document of the plugin's own");
+eq(goneRemembered(), ['keep', 'gone'], 'a Session leaving the catalog is still remembered: the memory is identities, not a projection of the catalog');
+eq(goneRecent(), [], 'but a remembered identity the catalog does not carry draws no row, and the other one is still running anyway');
+eq(goneBooth.storage.touched.includes('removeItem ' + RECENT_KEY), false, 'nothing is pruned out of the document either');
+
+// The row comes back on its own when the catalog carries the Session again, which
+// is the whole reason the identity was kept rather than pruned.
+goneLive.sessions = snapshot([session('keep', { running: true }), session('gone')]);
+goneRoot.flush();
+eq(goneRecent(), ['gone:idle'], 'and the row comes back with the catalog, without a reload');
 
 // ---------------------------------------------------------------------------
-// 5. Opening a Session: the plugin reads the pin set and never writes it.
+// 5. Opening a Session: the dock asks the runtime to navigate, and that is all.
 //
 // What used to be the removal rule — entering a Session dropped it from the
-// plugin's own queue — is not a thing this plugin may do any more: pinning and
-// unpinning belong to the runtime's controls, so opening a Session says nothing
-// about whether it stays pinned.
+// plugin's own queue — is not a thing this plugin may do any more. Opening a row
+// says nothing about whether the Session stays remembered.
 // ---------------------------------------------------------------------------
 
 const edge = booth(plugin, 'opening a Session');
-const edgePins = ['a'];
 const edgeLive = {
   sessions: snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]),
-  status: statuses({}),
-  workspaces: workspaceSnapshot(edgePins),
+  status: statuses({ a: { running: true } }),
+  workspaces: workspaceSnapshot([]),
 };
 const edgeRoot = dockRoot(edge.dock, edgeLive);
-/** The drawer's rows at this moment, with the card held open. */
-const edgeRows = () => rowsOf(readGroups(openedTree(edgeRoot)), 'pinned');
+/** The recent rows at this moment, with the card held open. */
+const edgeRows = () => recentRowsOf(edgeRoot);
 
-eq(edgeRows(), ['a:pinned'], 'a load that restores the pinned Session on screen keeps it in the drawer');
-edgeLive.sessions = snapshot([session('a'), session('b', { retainedBy: { mainView: 1 } })]);
 edgeRoot.flush();
-eq(edgeRows(), ['a:pinned'], 'another Session taking the main view clears nothing');
-edgeLive.sessions = snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]);
-edgeRoot.flush();
-eq(edgeRows(), ['a:pinned'], 'entering the pinned Session leaves the pin set alone');
+eq(edgeRows(), [], 'a Session that is running draws in its own group, not in the recent list');
 
-// The panel's own path: the row asks the runtime to open the Session and the
-// card closes, and the pin set it was read from is not the plugin's to change.
+// The panel's own path: the row asks the runtime to open the Session and the card
+// closes. The memory it was read from is not the plugin's to change on the way.
 const rowA = rowElement(edgeRoot.render(), 'a');
-ok(rowA !== undefined, 'a pinned Session still renders as a panel row');
+ok(rowA !== undefined, 'a running Session still renders as a panel row');
 rowA.props.onOpen('a');
 edgeRoot.flush();
 eq(edge.record.opened, ['a'], 'opening a row still opens the Session');
-eq(edgePins, ['a'], 'and leaves the pin set exactly as the runtime wrote it');
-ok(edgeLive.workspaces.pinnedSessionIds === edgePins, 'the very array the snapshot handed over is unchanged');
-eq(edge.record.gets, ['uiWorkspace'], 'the one host service the dock asks for is the one that opens a Session, so there is no pin writer for it to call');
-eq(rowsOf(readGroups(openedTree(edgeRoot)), 'pinned'), ['a:pinned'], 'the row is still there when the card is opened again');
+eq(edge.record.gets, ['uiWorkspace'], 'the one host service the dock asks for is the one that opens a Session, so there is no memory writer for it to call');
+eq(rememberedIn(edge), ['a'], 'and opening it leaves the memory exactly as it was');
+
+// Which Session holds the main view makes no difference to any of it: a Session is
+// remembered because it was noticed, not because it is the one on screen.
+edgeLive.sessions = snapshot([session('a', { retainedBy: { mainView: 1 } }), session('b')]);
+edgeRoot.flush();
+eq(rememberedIn(edge), ['a'], 'another Session taking the main view clears nothing');
+edgeLive.sessions = snapshot([session('a'), session('b', { retainedBy: { mainView: 1 } })]);
+edgeRoot.flush();
+eq(rememberedIn(edge), ['a'], 'and entering the remembered Session leaves it remembered');
 
 // ---------------------------------------------------------------------------
-// 6. The corner mark: the drawer's dot, drawn only when there is no number.
+// 6. The corner: one mark, and the recent list is not one of the things that puts
+// something there.
 //
-// The number and the dot share one corner because they never mean the same
-// thing: a number is a backlog, and pinning a Session is the user's own
-// statement that it is not one. So the dot is drawn only in the number's
-// absence, and the button's name keeps listing every group either way.
+// The number is a backlog. A way back to a Session that has stopped asking is not
+// a backlog, and the pin set's bare dot went with the pin set: with nothing counted
+// and nothing running the corner is simply empty, however full the recent list is.
 // ---------------------------------------------------------------------------
 
-const markBooth = booth(plugin, 'the corner mark');
+const markBooth = booth(plugin, 'the corner mark', seedRecent(['p', 'q']));
 const markLive = {
-  sessions: snapshot([session('p'), session('r')]),
+  sessions: snapshot([session('p'), session('q'), session('r')]),
   status: statuses({ r: { running: true } }),
-  workspaces: workspaceSnapshot(['p']),
+  workspaces: workspaceSnapshot([]),
 };
 const markRoot = dockRoot(markBooth.dock, markLive);
 
-let markTree = markRoot.render();
-const dot = dotNode(markTree);
-ok(dot !== null, 'with nothing to count and a pin in the drawer the button draws a corner mark');
-eq(dot.type, 'span', 'the mark is the span the stylesheet names');
-eq(dot.props.className, 'dshSessionInbox_dockDot', 'the mark is not a count and carries no figure');
-eq(dot.props['aria-hidden'], 'true', 'the dot is decoration: the button keeps its own name');
-eq(textOf(dot), '', 'the dot draws no digits, unlike the count');
-const markFab = fabOf(markTree);
-eq(markFab.props['aria-label'], 'title, 1 pinned, 1 running', 'the name still lists every group, the drawer included');
-eq(markFab.props.title, 'title, 1 pinned, 1 running · drag', 'the tooltip is that same sentence');
+let markTree = openedTree(markRoot);
+eq(badgeOf(markTree), null, 'a recent list on its own puts no number in the corner');
+eq(dotNode(markTree), null, 'and draws no mark there either: the corner is for what is owed');
+eq(washOf(markTree).on, true, 'the material still carries the one turn in flight');
+eq(fabOf(markTree).props['aria-label'], 'title, 1 running', 'and the name reports running, leaving the recent list out of the sentence');
+eq(rowsOf(readGroups(markTree), 'recent'), ['p:idle', 'q:idle'], 'while the panel does draw them, under their own heading');
 
-// The number takes the corner back: one corner holds one mark.
-markLive.sessions = snapshot([session('p'), session('f'), session('r')]);
-markLive.status = statuses({ f: { completionUnread: true }, r: { running: true } });
+// A number arrives and the corner becomes the number. Nothing about the recent
+// list changes: it never had the corner to begin with.
+markLive.status = statuses({ r: { running: true }, f: { completionUnread: true } });
+markLive.sessions = snapshot([session('p'), session('q'), session('r'), session('f')]);
+markRoot.flush();
 markTree = markRoot.render();
-eq(dotNode(markTree), null, 'a number in the corner leaves no dot beside it');
-eq(badgeOf(markTree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'the number is what that corner holds');
+eq(badgeOf(markTree), { text: '1', className: 'dshSessionInbox_dockCount dshSessionInbox_dockCountUnread' }, 'a finished turn is what the corner counts');
+eq(dotNode(markTree), null, 'and there is still no second mark beside it');
 
-// And it hands the corner back the moment the last counted row clears.
-markLive.status = statuses({ r: { running: true } });
+// The turn finishes too, and the corner goes back to being empty rather than
+// falling back to a mark for the recent list.
+markLive.status = statuses({});
+markRoot.flush();
 markTree = markRoot.render();
 eq(badgeOf(markTree), null, 'the last counted row clearing takes the number away');
-ok(dotNode(markTree) !== null, "and the drawer's dot takes the corner back, without a reload");
-
-// Nothing counted and nothing pinned leaves the corner bare. The catalog keeps the
-// pinned Session in it, so the two checks below turn on the snapshot alone.
-markLive.sessions = snapshot([session('p'), session('r')]);
-markLive.workspaces = workspaceSnapshot([]);
-markTree = markRoot.render();
-eq([badgeOf(markTree), dotNode(markTree)], [null, null], 'nothing to count and nothing pinned leaves the corner bare');
-
-// An unanswered snapshot is not an empty drawer, but it is not a reason to guess
-// either: the button says nothing about a pin set it cannot read. A dead stream is
-// the other case — what it carries was confirmed before it died, so the dot stays.
-markLive.workspaces = workspaceSnapshot(['p'], { phase: 'pending' });
-markTree = markRoot.render();
-eq(dotNode(markTree), null, 'a snapshot that has not answered draws no dot');
-markLive.workspaces = workspaceSnapshot(['p'], { state: 'error' });
-markTree = markRoot.render();
-ok(dotNode(markTree) !== null, 'a dead stream keeps drawing the drawer the host already confirmed');
-eq(badgeOf(markTree), null, 'and there is still nothing to count');
+eq(dotNode(markTree), null, 'and nothing takes its place');
 
 // ---------------------------------------------------------------------------
 // 7. Placement: the card is measured, and clamped into the window.

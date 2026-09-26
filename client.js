@@ -5,25 +5,30 @@
  * panel. All read-only data comes from the standard props that scope already
  * carries — `useSessions` for the catalog rows, `useSessionStatus` for the
  * per-session facts (`running`, `pendingInteraction`, `completionUnread`), and
- * `useWorkspaces` for the runtime's pin set.
+ * `useWorkspaces` for the set of Sessions the user has filed away.
  *
  * Those runtime facts cover every attention state except one: the moment a
  * Session is looked at, its completion-unread flag clears, so a Session read but
- * not yet handled vanishes. The drawer the inbox shows in that gap is the
- * runtime's own pin set — the one durable, user-controlled, per-Session fact
- * that already exists, kept on the host beside the sidebar's own pin control.
- * This package only reads it: pinning and unpinning belong to the runtime's
- * controls, so the inbox can neither add a mark nor take one away, and this
- * package keeps no state of its own that could go stale.
+ * not yet handled vanishes from every group at once. The recent list is what
+ * covers that gap, and it is this package's own memory rather than the runtime's:
+ * a Session enters it the moment it is noticed, and stays there after it stops
+ * asking, so the way back to it survives the very state change that hid it.
+ *
+ * That memory is the one thing this plugin stores. It holds ordered Session
+ * identities under a single key — everything else about a row is re-derived from
+ * the catalog on every render, so the stored form cannot disagree with what the
+ * app is showing — and it is browser-local, the way the runtime's own Session
+ * ordering is. A page whose storage cannot answer keeps the same list in memory
+ * and simply never writes one.
  *
  * A turn in flight is the one attention state with no visual channel while the
  * panel is closed. It is the tail of the count's own order rather than one of the
- * counted types — it asks nothing of the user — and the corner holds one mark
- * only, the number or the drawer's dot, so nothing up there can say it either.
- * The button's own material says it instead: a wash inside the disc that turns
- * slowly for as long as any Session is running. It is deliberately ambient rather
- * than a second alarm: the accessible name already reports the running rows in
- * words, and what a glance at a closed panel gets is the material being alive.
+ * counted types — it asks nothing of the user — and the corner holds a number and
+ * nothing else, so nothing up there can say it either. The button's own material
+ * says it instead: a wash inside the disc that turns slowly for as long as any
+ * Session is running. It is deliberately ambient rather than a second alarm: the
+ * accessible name already reports the running rows in words, and what a glance at
+ * a closed panel gets is the material being alive.
  *
  * That wash wears the system accent, which makes it the one activity signal in
  * this app that carries a hue — every row spinner, and the running mark in this
@@ -60,6 +65,27 @@ window.__ModuleLoader__.load({
     const PANEL_GAP = 10;
     const DRAG_THRESHOLD = 4;
     /**
+     * Where the recent list keeps its one document. This is the plugin's only
+     * stored state, and it holds ordered identities and nothing else: every other
+     * fact about a row is re-derived from the runtime's catalog on each render, so
+     * the document cannot disagree with what the app is showing.
+     */
+    const RECENT_KEY = 'dsh-session-inbox:recent';
+    /**
+     * How many Sessions the recent list remembers. One person can hold roughly
+     * this many conversations in their head at once, so the eleventh oldest is
+     * forgotten rather than the list becoming a second sidebar.
+     */
+    const RECENT_LIMIT = 10;
+
+    /**
+     * How many rows the panel ever draws. A card taller than this is a second
+     * window rather than a glance, so the ceiling is spent in `TYPE_ORDER`: what is
+     * asking comes first, then what finished, then what is running, and the recent
+     * list is the way back that gives way first. An empty group costs nothing.
+     */
+    const PANEL_LIMIT = 10;
+    /**
      * Mark colour when the OS (and therefore the notification surface) is light.
      * Frozen copy of the light theme's `--dsw-alias-label-primary`
      * (`--dsw-static-neutral-bluish-1000`), baked in on purpose: the notification
@@ -95,7 +121,7 @@ window.__ModuleLoader__.load({
    white can only be a smudge. z-index -1 puts it above the button's own fill and
    below the glyph: that depends on the button being a stacking context, which
    its own z-index 3 is what makes it.
-   No corner-shape here, unlike the number and the drawer's dot: the wash has to
+   No corner-shape here, unlike the count: the wash has to
    be the button's own shape, and the button takes the app's superellipse. Pinning
    this to a circle would leave the rotating lobes stopping short of the disc
    along its diagonals. */
@@ -109,7 +135,7 @@ window.__ModuleLoader__.load({
    The app paints every corner as a superellipse — its theme sets a corner-shape
    custom property on the root element and applies it to every element under
    @supports — which is the right language for its cards and rows and the wrong one
-   for this corner: the number is a pill and the drawer's dot is a circle, and both
+   for this corner: the number is a pill and declares itself round, and it
    say so with border-radius. They opt back out to round the way the app's own round
    controls do, so the corner keeps the shape declared here. */
 .dshSessionInbox_dockCount { box-sizing: border-box; position: absolute; top: -3px; right: -3px; display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; corner-shape: round; color: var(--dshSessionInbox-ink); font-size: 10px; font-weight: 600; line-height: 1; }
@@ -117,27 +143,10 @@ window.__ModuleLoader__.load({
    already gave that state. The class is this base name plus the row state with its
    first letter up — the very convention countClassOf builds, which is what keeps
    the script from needing a second list of states. Nothing else has a rule here: a
-   turn in flight is reported without being counted, and the pinned drawer is not a
+   turn in flight is reported without being counted, and the recent list is not a
    backlog at all, so neither is ever a number. */
 .dshSessionInbox_dockCountWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_dockCountUnread { background: var(--dshSessionInbox-unread); }
-/* The drawer's own mark, and the only thing the button says about a pin: one dot in
-   the count's corner with no digits in it. It stands in the count's own box — the
-   same height, the same round shape, the same ring and the same corner — so the
-   button does not resize with what the corner happens to hold, and it sits where the
-   number sits and never beside it, because the two never mean the same thing: a
-   number is a backlog, and pinning is precisely the act of deciding a Session is not
-   one. A number in the corner already says "open me", so the dot is drawn only when
-   there is no number to draw.
-
-   Its fill is a grey rather than one of the state colours the count wears: the corner
-   should be noticed without sounding an alarm, and a grey says "kept" where amber and
-   green say "waiting" and "finished". It is a static grey — one value in both schemes —
-   so the drawer's mark reads the same either way; the scheme's own tertiary would take
-   it to a mid grey on the light disc, which is more weight than a mark nobody is asking
-   about should carry. The fill is the whole mark: a rim drawn in the theme's translucent
-   ink could only ever whisper, because a mark is not a glass surface. */
-.dshSessionInbox_dockDot { box-sizing: border-box; position: absolute; top: -3px; right: -3px; width: 17px; height: 17px; border-radius: 50%; corner-shape: round; background: var(--dsw-static-neutral-bluish-400); }
 /* The panel is a dropdown card: the shipped menu surface, its backdrop blur and
    its elevation, so it reads as the same material as the app's own menus.
    Its width is the content's: as wide as the widest row wants to be, floored so
@@ -158,28 +167,19 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dshSessionInbox_row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 /* The dot states are StateDot's, so these classes only stand in for a composition
-   whose artwork module lacks that primitive. A pinned row is not one of them: it
-   wears the platform's pin glyph, which has a rule of its own below. */
+   whose artwork module lacks that primitive. The base is the idle dot, which is the
+   bottom of the ladder rather than a state: a Session that has stopped asking and
+   stopped running has nothing to report, and the heading above its group already
+   says why it is listed. It is the neutral footprint the platform paints for its own
+   idle state — the very token StateDot uses — so the one full group of quiet rows
+   stays in the same column as the loud ones instead of shifting their titles
+   sideways. */
 .dshSessionInbox_mark { width: 10px; height: 10px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .dshSessionInbox_markWait { background: var(--dshSessionInbox-wait); }
 .dshSessionInbox_markUnread { background: var(--dshSessionInbox-unread); }
 /* The catch-all for a row state this build does not know, which no group produces
    today: a neutral disc is the honest thing to draw when nothing else fits. */
 .dshSessionInbox_markOther { background: var(--dsw-alias-label-tertiary); }
-/* The pinned row's mark, and the one row mark that is not a state. The platform
-   already has a glyph for exactly this fact, and the Session list draws it — at
-   14px, in the caption ink — on every row the user pinned. The panel wears the same
-   glyph at the same size, so one fact comes out one way in both surfaces, and the
-   state column never has to answer "pinned" with a shape the app uses for something
-   else: the hollow step this row wore before is the platform's pending checklist
-   step, which says "not done yet" about the one group of rows the user has decided
-   is asking nothing at all.
-   The ink is the caption's rather than the tertiary the state fallbacks take: this
-   mark reports a decision nobody is being asked about, and the caption is the
-   theme's quietest label — the very ink the Session list draws this glyph in. The
-   class carries the shipped icon's colour, and the panel's own copy of its geometry
-   reads the same class. */
-.dshSessionInbox_pin { flex: none; color: var(--dsw-alias-label-caption); }
 /* The running mark's own spinner, for a composition whose artwork module lacks
    StateDot. It repeats that primitive's ongoing drawing — the same 24-unit
    geometry, 1.5s period and dash cycle — because a solid dot here would read as
@@ -205,6 +205,15 @@ window.__ModuleLoader__.load({
    so a running row cannot start its title 4px right of every other row's. */
 .dshSessionInbox_markSlot { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; }
 .dshSessionInbox_main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+/* The clear control on a recent row, and the only thing in this panel the user can
+   do to the list itself. It is revealed on hover or keyboard focus rather than drawn
+   at rest: a row that is not being considered should read as one line of text, and
+   the control is one keystroke away for anyone navigating by keyboard. Its quiet ink
+   matches the panel's close control, because both of them dismiss something. */
+.dshSessionInbox_clear { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 13px; line-height: 1; opacity: 0; cursor: pointer; }
+.dshSessionInbox_row:hover .dshSessionInbox_clear, .dshSessionInbox_clear:focus-visible { opacity: 1; }
+.dshSessionInbox_clear:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshSessionInbox_clear:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 .dshSessionInbox_title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_meta { font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dshSessionInbox_empty { padding: 16px 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
@@ -219,7 +228,8 @@ window.__ModuleLoader__.load({
       waitPlan: '计划待确认',
       unread: '已完成',
       running: '运行中',
-      pinned: '置顶',
+      recent: '最近',
+      remove: '从最近中移除 {title}',
       close: '关闭收件箱',
       empty: '所有会话都处理完了。',
       drag: '可拖动',
@@ -238,7 +248,8 @@ window.__ModuleLoader__.load({
       waitPlan: 'Plan review',
       unread: 'Finished',
       running: 'Running',
-      pinned: 'Pinned',
+      recent: 'Recent',
+      remove: 'Remove {title} from recent',
       close: 'Close inbox',
       empty: 'Everything is handled.',
       drag: 'draggable',
@@ -398,6 +409,83 @@ window.__ModuleLoader__.load({
       return systemPrefersDark() === true ? MARK_ON_DARK : MARK_ON_LIGHT;
     }
 
+    /**
+     * The page's storage document, or null when it cannot be had at all.
+     *
+     * `window` is only one of the places a document may live in a composition that
+     * runs this bundle: a host is free to answer with the store alone, so the bare
+     * global is the fallthrough rather than the assumption. Nothing here creates or
+     * repairs one — an absent document is not a fault, it is a page whose recent
+     * list lives in memory for as long as the page does.
+     * @returns a Storage-shaped object, or null when there is none.
+     */
+    function storageDocument() {
+      try {
+        const view = typeof window === 'undefined' ? null : window;
+        if (view !== null && view.localStorage !== undefined && view.localStorage !== null) return view.localStorage;
+        return typeof localStorage === 'undefined' ? null : localStorage;
+      } catch (error) {
+        return null;
+      }
+    }
+
+    /**
+     * The recent list's own document, read back. It holds ordered identities and
+     * nothing else, so anything that is not an array of identities — a first run,
+     * another build's format, a hand-edited value — reads as "nothing remembered"
+     * rather than as garbage to render.
+     *
+     * Every failure is silent by design: a page whose storage is refused, disabled
+     * or full still has a working recent list in memory, and none of those
+     * conditions is something the user could act on.
+     * @returns the remembered identities, most recent first, or [] when there are none.
+     */
+    function loadRecent() {
+      try {
+        const store = storageDocument();
+        if (store === null) return [];
+        const raw = store.getItem(RECENT_KEY);
+        if (raw === null) return [];
+        const value = JSON.parse(raw);
+        if (Array.isArray(value) !== true) return [];
+        return value.map(String);
+      } catch (error) {
+        return [];
+      }
+    }
+
+    /**
+     * Put the recent list back. Written whole on every real change rather than
+     * patched in place: the list is short, a whole write cannot half-apply, and a
+     * shorter list overwrites a longer one without a removal step.
+     * @param ids - the identities to remember, most recent first.
+     */
+    function saveRecent(ids) {
+      try {
+        const store = storageDocument();
+        if (store === null) return;
+        store.setItem(RECENT_KEY, JSON.stringify(ids));
+      } catch (error) {
+        // a refused or full store leaves the list in memory for this page's life
+      }
+    }
+
+    /**
+     * Whether two remembered lists say different things, order included. Short
+     * lists of identities, compared element by element: this is what decides
+     * whether a catalog moment is worth a write.
+     * @returns true when the lists differ.
+     */
+    function differs(left, right) {
+      if (left === null || left === undefined) return true;
+      if (left.length !== right.length) return true;
+      for (let i = 0; i < left.length; i += 1) {
+        if (left[i] !== right[i]) return true;
+      }
+      return false;
+    }
+
+
     /** Whether the session is retained by the main view (the one already on screen). */
     function isMainView(summary) {
       const retainedBy = summary.retainedBy;
@@ -467,16 +555,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The four attention states in the order the user acts on them: something
-     * asking a question, then a turn that finished unread, then the drawer the
-     * user filled themselves, and last a turn still in flight — which asks
-     * nothing of them at all.
+     * The four groups in the order the user acts on them: something asking a
+     * question, then a turn that finished unread, then a turn still in flight —
+     * which asks nothing of them at all — and last the recent list, which is not
+     * attention at all but the way back to a Session that has stopped asking.
      *
      * Each entry is a group key `buildGroups` returns, the row state that group
      * holds, and the part that group plays in what the button says. `counted`
-     * joins the number. `held` is the drawer the number must never claim, because
-     * pinning a Session is the user's own statement that it is not asking anything
-     * yet. `tail` is reported after the number without joining it.
+     * joins the number — the backlog the user still has to answer or read. `tail`
+     * is reported after the number without joining it. `memory` is neither: a
+     * return path is not something owed, so the recent list stays out of the
+     * number, out of the button's own name, and out of the panel's head line.
      *
      * This is the only place the three are paired, and the only place their order
      * is decided: the panel renders its groups in it, the count takes the first
@@ -486,8 +575,8 @@ window.__ModuleLoader__.load({
     const TYPE_ORDER = [
       ['waiting', 'wait', 'counted'],
       ['unread', 'unread', 'counted'],
-      ['pinned', 'pinned', 'held'],
       ['running', 'run', 'tail'],
+      ['recent', 'idle', 'memory'],
     ];
 
     /** The group a row state files under, read off `TYPE_ORDER` rather than restated. */
@@ -508,20 +597,19 @@ window.__ModuleLoader__.load({
      *
      * The number is the backlog — what the user still has to answer or read. Two
      * things stay outside it on purpose: a turn in flight asks nothing of them, and
-     * a pinned Session was put aside by their own hand, so it is not asking
-     * anything yet either. The first is still reported after the number; the second
-     * is only ever a dot in the corner, and only while no number is drawn there. One cap covers every figure, so the
-     * number drawn on the button and the number spoken with it are the same scale.
+     * the recent list is a way back rather than something owed. The first is still
+     * reported after the number; the second is reported by nothing at all, since no
+     * figure up there should sound an alarm about a Session that has gone quiet. One
+     * cap covers every figure, so the number drawn on the button and the number
+     * spoken with it are the same scale.
      * @param groups - the four groups `buildGroups` returns.
      * @param t - the bound dictionary of this seat's namespace.
      * @returns `state`, the type the count wears, or null when nothing is counted
      *   and there is no count at all; `count`, the figure it draws, null on that
-     *   same condition; `held`, whether the pinned drawer has rows in it, which is
-     *   what the button draws its dot for; `inFlight`, whether any Session is
-     *   running at all, which is the button's own material signal rather than
-     *   anything the corner says; `hint`, the panel's own head line; and
-     *   `sentence`, the words the button is named with, or null when there is
-     *   nothing at all to report.
+     *   same condition; `inFlight`, whether any Session is running at all, which is
+     *   the button's own material signal rather than anything the corner says;
+     *   `hint`, the panel's own head line; and `sentence`, the words the button is
+     *   named with, or null when there is nothing at all to report.
      */
     function countSentence(groups, t) {
       const stated = TYPE_ORDER.map(([group, state, role]) => ({
@@ -532,8 +620,10 @@ window.__ModuleLoader__.load({
       }));
       const backlog = stated.filter((entry) => entry.role === 'counted');
       const tail = stated.find((entry) => entry.role === 'tail');
-      const held = stated.find((entry) => entry.role === 'held');
-      const shown = stated.filter((entry) => entry.size > 0);
+      // `memory` is reported by nothing: it is not owed, so the number, the
+      // button's own name and the panel's head line all leave it out. Filtering
+      // rather than naming the group keeps this the one place a role is read.
+      const shown = stated.filter((entry) => entry.size > 0 && entry.role !== 'memory');
       const capped = (value) => (value > 99 ? '99+' : String(value));
       const describe = (entry) => capped(entry.size) + ' ' + t(entry.group);
       const pending = backlog.reduce((sum, entry) => sum + entry.size, 0);
@@ -544,7 +634,6 @@ window.__ModuleLoader__.load({
       return {
         state: owed ? dominant.state : null,
         count: owed ? count : null,
-        held: held !== undefined && held.size > 0,
         // Read here rather than re-derived from the groups at the render site:
         // this function is where a row's role is decided, and a second reading of
         // it is how the button's material and the panel's groups drift apart.
@@ -559,95 +648,232 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Split the session catalog into the attention groups this dock shows.
-     *
-     * Precedence is deliberate: a pinned Session that is asking something right
-     * now, finished unread, or running again belongs to that group instead, so one
-     * Session is never listed twice and nothing actionable hides inside the
-     * drawer. The drawer therefore only has to surface the rows that would
-     * otherwise stay hidden — which is exactly the Session a user read and has not
-     * handled yet.
-     * @param pinned - the runtime's pin set in pin order, or null while the
-     *   workspace snapshot cannot answer at all; it never files anything then.
+     * A summary plus the runtime's status for it, as the three live facts.
+     * @returns `{ pending, unread, running }`, the pending interaction being the
+     *   whole object rather than a boolean because the row needs its kind and text.
      */
-    function buildGroups(sessions, status, pinned) {
-      const buckets = {};
-      for (let i = 0; i < TYPE_ORDER.length; i += 1) buckets[TYPE_ORDER[i][0]] = [];
-      const order = new Map();
-      if (Array.isArray(pinned)) {
-        for (let i = 0; i < pinned.length; i += 1) {
-          const pin = String(pinned[i]);
-          // Repeats are not a thing the runtime writes; first-wins costs nothing
-          // and keeps the sort below total.
-          if (order.has(pin) !== true) order.set(pin, i);
-        }
-      }
+    function liveStateOf(summary, state) {
+      const pending = state === undefined ? undefined : state.pendingInteraction;
+      return {
+        pending: pending === undefined || pending === null ? undefined : pending,
+        unread: state !== undefined && state.completionUnread === true,
+        running: state !== undefined && typeof state.running === 'boolean'
+          ? state.running === true
+          : summary.running === true,
+      };
+    }
+
+    /**
+     * The sessions this app draws at all, in catalog order. One place decides what
+     * is a row: the app's own list carries every session it knows, and the inbox
+     * shows the ones a person is actually working in — never a blank, never a
+     * subagent, never one the user has filed away.
+     *
+     * Both faces are handed back because both readers need one: the groups walk the
+     * order, and the recent list looks rows up by identity. Building them together
+     * is what keeps the two from disagreeing about what is showable.
+     * @param archived - the identities the user has put away, or null while unknown.
+     * @returns `{ rows, byId }` — the eligible summaries in order, and by identity.
+     */
+    function showableSessions(sessions, status, archived) {
       const ids = sessions === undefined || sessions === null ? undefined : sessions.ids;
       const byId = sessions === undefined || sessions === null ? undefined : sessions.byId;
-      if (Array.isArray(ids) && byId !== undefined && byId !== null) {
-        for (let i = 0; i < ids.length; i += 1) {
-          const id = ids[i];
-          const summary = byId[id];
-          if (summary === undefined || summary === null) continue;
-          if (summary.blank === true) continue;
-          if (summary.origin === 'subagent') continue;
-          const state = statusOf(status, id);
-          const pending = state === undefined ? undefined : state.pendingInteraction;
-          const isPending = pending !== undefined && pending !== null;
-          const isUnread = state !== undefined && state.completionUnread === true;
-          const isRunning = state !== undefined && typeof state.running === 'boolean'
-            ? state.running === true
-            : summary.running === true;
-          const isPinned = order.has(String(id));
-          const row = {
-            id: id,
-            title: rowTitle(summary),
-            where: baseName(summary.cwd),
-            at: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
-            main: isMainView(summary),
-            pendingKind: isPending && typeof pending.kind === 'string' ? pending.kind : '',
-            detail: isPending ? pendingDetail(pending) : '',
-            state: isPending ? 'wait' : isUnread ? 'unread' : isRunning ? 'run' : isPinned === true ? 'pinned' : 'idle',
-          };
-          const bucket = buckets[GROUP_OF_STATE.get(row.state)];
-          if (bucket !== undefined) bucket.push(row);
-        }
+      if (Array.isArray(ids) !== true || byId === undefined || byId === null) return { rows: [], byId: {} };
+      const filed = new Set(Array.isArray(archived) ? archived.map(String) : []);
+      const rows = [];
+      const index = {};
+      for (let i = 0; i < ids.length; i += 1) {
+        const id = ids[i];
+        const summary = byId[id];
+        if (summary === undefined || summary === null) continue;
+        if (summary.blank === true) continue;
+        if (summary.origin === 'subagent') continue;
+        if (filed.has(String(id)) === true) continue;
+        rows.push({ summary: summary, live: liveStateOf(summary, statusOf(status, id)) });
+        index[String(id)] = summary;
+      }
+      return { rows: rows, byId: index };
+    }
+
+    /**
+     * The recent list after one catalog moment: what to remember, in order.
+     *
+     * A Session is *noticed* the moment it appears in one of the live groups, and
+     * that is the only way in. Re-entering after having left is a fresh notice — a
+     * Session that was running and finished, that answered and ran again, or that
+     * went quiet and was asked something new has done something the user has not
+     * seen, so it goes back to the front. Merely being there does not: a running
+     * turn keeps a Session in its group for minutes on end, and re-dating the list
+     * on every message would make its order meaningless.
+     *
+     * Nothing leaves the list on its own. A Session that stops asking and stops
+     * running stays remembered — that is the whole point of remembering it, since
+     * it is precisely the Session that would otherwise vanish from the panel.
+     *
+     * `members` is what the dock loaded into its live groups on this pass — the
+     * exact membership the user could see — so a transition in and out of it is a
+     * transition in and out of the panel, not in the raw catalog.
+     * @param state - the previous moment, or null before the first one.
+     * @param stored - what the document held when this page loaded.
+     * @param members - the live members now, in the order they are read.
+     * @returns the identities to remember, most recent first.
+     */
+    function stepRecent(state, stored, groups, archived, cleared) {
+      const before = state === null ? null : state.groups;
+      const filed = new Set(Array.isArray(archived) ? archived.map(String) : []);
+      // A filed Session is dropped from the memory itself rather than only from the
+      // drawing: leaving it in would let an archived identity hold one of the ten
+      // places, quietly evicting a Session the user can still reach.
+      let next = (state === null ? stored : state.stored).slice(0, RECENT_LIMIT)
+        .filter((id) => filed.has(id) !== true);
+      // Clearing is spent by a later notice and not by time. The clear records the
+      // group the Session was in when it was made, and it stands for as long as that
+      // group is the one the Session is still in — so a turn that keeps running cannot
+      // walk the Session back in, however many times the dock renders meanwhile, and a
+      // Session that was already quiet when it was cleared is not spent by the very
+      // next moment merely for being live.
+      for (const [id, held] of Array.from(cleared)) {
+        if (held !== (groups.get(id) ?? '')) cleared.delete(id);
+      }
+      // Iterated in the order the groups were built, which is the order the panel
+      // reads, so two notices in one moment keep that order at the front.
+      const live = [];
+      for (const id of groups.keys()) {
+        if (cleared.has(id) === true) continue;
+        // A Session is *noticed* when the group it is in changes. On the first moment
+        // there is no previous group to compare against, so the document itself is the
+        // record of what has been seen: a running Session it never heard of is the turn
+        // the user already had going, and it belongs at the front. After that, moving
+        // house is a notice whether or not the Session was already live — which is what
+        // puts a turn that just finished above one that is still asking.
+        const seen = before === null ? stored.indexOf(id) >= 0 : before.get(id) === groups.get(id);
+        if (seen !== true) live.push(id);
+      }
+      if (live.length > 0) {
+        const bumped = new Set(live);
+        next = live.concat(next.filter((id) => bumped.has(id) !== true)).slice(0, RECENT_LIMIT);
+      }
+      return next;
+    }
+
+    /**
+     * The group one row belongs to, which is the row state's group. The state is what
+     * `buildGroups` files by, and `TYPE_ORDER` is the only place that filing is
+     * decided, so this reads it rather than naming a group a second time.
+     * @param row - a row `buildGroups` produced.
+     * @returns the group key, or '' when the state names no group.
+     */
+    function groupOf(row) {
+      const group = GROUP_OF_STATE.get(row.state);
+      return group === undefined ? '' : group;
+    }
+
+    /**
+     * Split the session catalog into the groups this dock shows.
+     *
+     * Precedence is by `TYPE_ORDER`, one Session to one group: a Session asking
+     * something right now, finished unread, or running belongs to that group, so
+     * nothing actionable is ever listed twice. The recent list is what is left —
+     * the Sessions that were noticed and have since stopped asking — and it is
+     * read last, from the order the list itself keeps rather than from the
+     * catalog's own recency: this is a memory of where the user has been, and
+     * re-dating it on every message would make that memory unreadable.
+     *
+     * @param live - what `showableSessions` returned for this catalog moment.
+     * @param recent - the remembered identities, most recent first.
+     */
+    function buildGroups(live, recent) {
+      const buckets = {};
+      for (let i = 0; i < TYPE_ORDER.length; i += 1) buckets[TYPE_ORDER[i][0]] = [];
+      const groups = new Map();
+      for (let i = 0; i < live.rows.length; i += 1) {
+        const summary = live.rows[i].summary;
+        const status = live.rows[i].live;
+        if (status.pending === undefined && status.unread !== true && status.running !== true) continue;
+        const row = {
+          id: summary.id,
+          title: rowTitle(summary),
+          where: baseName(summary.cwd),
+          at: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
+          main: isMainView(summary),
+          pendingKind: status.pending === undefined || typeof status.pending.kind !== 'string' ? '' : status.pending.kind,
+          detail: status.pending === undefined ? '' : pendingDetail(status.pending),
+          state: status.pending !== undefined ? 'wait' : status.unread === true ? 'unread' : 'run',
+        };
+        const bucket = buckets[GROUP_OF_STATE.get(row.state)];
+        if (bucket !== undefined) bucket.push(row);
+        groups.set(String(summary.id), groupOf(row));
       }
       const newest = function (left, right) { return right.at - left.at; };
       buckets.waiting.sort(newest);
       buckets.unread.sort(newest);
       buckets.running.sort(newest);
-      // The drawer reads in the runtime's own order — most recently pinned first —
-      // rather than by whenever each Session last changed.
-      buckets.pinned.sort(function (left, right) {
-        return order.get(String(left.id)) - order.get(String(right.id));
-      });
-      return { waiting: buckets.waiting, pinned: buckets.pinned, unread: buckets.unread, running: buckets.running };
+      // The memory, in its own order, and only for rows no live group claimed.
+      const order = Array.isArray(recent) ? recent : [];
+      for (let i = 0; i < order.length; i += 1) {
+        const id = String(order[i]);
+        if (groups.has(id) === true) continue;
+        const summary = live.byId[id];
+        if (summary === undefined || summary === null) continue;
+        buckets.recent.push({
+          id: summary.id,
+          title: rowTitle(summary),
+          where: baseName(summary.cwd),
+          at: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
+          main: isMainView(summary),
+          pendingKind: '',
+          detail: '',
+          state: 'idle',
+        });
+      }
+      return { waiting: buckets.waiting, unread: buckets.unread, running: buckets.running, recent: buckets.recent, groups: groups };
     }
 
     /**
-     * The runtime's pin set as this dock reads it: the identities in pin order, most
-     * recently pinned first, or null while no baseline has answered yet.
+     * Spend the panel's ceiling over the groups, in the order they are read.
      *
-     * `phase` is the only thing that can tell "nothing is pinned" from "not known
-     * yet": before the first baseline the model starts that array empty, and an empty
-     * array is exactly what an empty pin set looks like. `state` decides nothing here
-     * — a reconnect, and even a dead stream, leave the last Host-confirmed set in
-     * place, so a reader should keep drawing it rather than blink out.
-     *
-     * What the dock draws comes out the same either way, since an empty drawer draws
-     * nothing; the null is not a loading state, it is this reader refusing to hand a
-     * placeholder on as an answer.
-     *
-     * The selector hands back the snapshot's own array, so a subscriber re-renders
-     * on a real change to the set and not on every workspace notification.
-     * @param snapshot - the workspace snapshot the root hook hands over.
-     * @returns the identities to file as pinned, or null when none has arrived.
+     * This is the only place the ceiling is applied, and it is applied to what is
+     * drawn and to nothing else: the button's own number is read from the groups
+     * before this runs, because a hundred waiting Sessions are a hundred waiting
+     * Sessions whether ten of them fit on the card or not. Trimming in place rather
+     * than copying keeps the group headings counting what they draw: this is what
+     * they were left with.
+     * @param groups - the groups `buildGroups` returned.
      */
-    function selectPinned(snapshot) {
+    function capGroups(groups) {
+      let room = PANEL_LIMIT;
+      for (let i = 0; i < TYPE_ORDER.length; i += 1) {
+        const bucket = groups[TYPE_ORDER[i][0]];
+        if (bucket.length > room) bucket.length = room;
+        room -= bucket.length;
+      }
+      return groups;
+    }
+
+    /**
+     * The archive set as this dock reads it: the identities the workspace snapshot
+     * carries, or null while it cannot answer at all. An unanswered snapshot is not
+     * an empty archive — before the first baseline the model starts that array
+     * empty, and an empty array is exactly what an empty archive looks like — so
+     * this reader says "not known" rather than handing a placeholder on as an answer.
+     *
+     * Nothing here decides what to draw: an archived Session is filtered out of the
+     * recent list, and the live groups are the runtime's own live facts, which an
+     * archive does not change. A reconnect, and even a dead stream, leave the last
+     * Host-confirmed set in place, so a reader should keep applying it rather than
+     * blink rows back in.
+     *
+     * The selector hands back the snapshot's own array rather than a set built from
+     * it: a subscriber compares the selected value by identity, and a value rebuilt
+     * on every notification would re-run every effect that reads it — including the
+     * one that writes the recent list — whether or not the archive had changed.
+     * @param snapshot - the workspace snapshot the root hook hands over.
+     * @returns the identities to keep out of the recent list, or null while unknown.
+     */
+    function selectArchived(snapshot) {
       if (snapshot === undefined || snapshot === null) return null;
       if (snapshot.phase !== 'ready') return null;
-      const ids = snapshot.pinnedSessionIds;
+      const ids = snapshot.archivedSessionIds;
       return Array.isArray(ids) ? ids : null;
     }
 
@@ -680,9 +906,74 @@ window.__ModuleLoader__.load({
         let drag = null;
 
         /**
-         * Open one Session in the main view. Nothing here touches the drawer: the
-         * pin set belongs to the runtime, and only the runtime's own controls change
-         * it, so opening a Session says nothing about whether it stays pinned.
+         * The remembered list and the live membership of the last catalog moment.
+         *
+         * It lives beside `drag` rather than in the component because it has to
+         * outlive a render: the transition the list is built from is the difference
+         * between two catalog moments, and a render only ever knows one of them.
+         */
+        let recentState = null;
+        /**
+         * What the document currently holds, in a box.
+         *
+         * A box rather than a plain variable because `forgetRecent` is called from a
+         * handler a render produced, and that handler still sees the `recentSaved` of
+         * the render it was made in. Writing the cleared list through the box is what
+         * keeps the render effect from putting the cleared Session back a moment
+         * later, out of the value it remembered instead of the value that is.
+         */
+        const recentSaved = { current: null };
+        /**
+         * Sessions the user has cleared, each mapped to the group it was in at the
+         * moment of the click. The memory's rule is that only a notice puts a Session
+         * in it, and a Session that keeps running is not being noticed again while it
+         * runs — but it *is* still a member of its group, so without this the very
+         * next render would file it straight back. Holding the group makes the block
+         * last exactly until the Session moves, and no longer.
+         */
+        const clearedRecent = new Map();
+
+        /**
+         * What the document held when this page loaded, and where the first catalog
+         * moment reads it from. Read once, here, before anything renders: settling it
+         * against that first moment is what puts the list on the panel's opening
+         * paint rather than filling it in a pass later.
+         *
+         * It is a seed rather than a standing answer. Once the dock has a memory of
+         * its own, that memory is what every later render works from — a copy of the
+         * startup read consulted again would be a second, older answer, and it would
+         * walk a Session the user had just cleared straight back into the list.
+         */
+        let recentLoaded = loadRecent();
+
+        /**
+         * Take one Session out of the memory, because the user asked.
+         *
+         * It leaves the list, and stays out until it is noticed again: the rule the
+         * whole memory runs on is that only a notice puts a Session in it, and
+         * clearing is not one. That is what makes this work on a Session that is
+         * still running — nothing about it changes after the click, so nothing puts
+         * it back.
+         *
+         * The startup read is not amended, because it is a record of what the page
+         * found; `remembered` is what the dock works from once it exists.
+         */
+        const forgetRecent = (id) => {
+          if (recentState === null) return;
+          clearedRecent.set(String(id), recentState.groups.get(String(id)) ?? '');
+          recentState.stored = recentState.stored.filter((kept) => kept !== String(id));
+          // Written here rather than left to the render effect: this is a change the
+          // user made rather than one a catalog moment produced, and a page that is
+          // closed before the next render should still have honoured it.
+          recentSaved.current = recentState.stored;
+          saveRecent(recentSaved.current);
+        };
+
+        /**
+         * Open one Session in the main view. Nothing here touches the recent list:
+         * opening a Session is navigation, not a notice, so it says nothing about
+         * where that Session sits in the memory — and it cannot, since a Session
+         * being opened is usually a Session already in a live group.
          */
         const openSession = (sessionId) => {
           const uiWorkspace = ctx.get('uiWorkspace');
@@ -783,18 +1074,18 @@ window.__ModuleLoader__.load({
         /**
          * One row's state mark, on the platform's own state vocabulary: the shipped
          * `StateDot` carries the same meanings the Session list uses — amber while
-         * something waits on the user, a spinner while a turn runs, green when a
-         * turn finished unread. A pinned Session is none of those: pinning is the
-         * user's own decision that a Session is not asking anything, so it wears the
-         * platform's pin glyph instead — see `RowMark`. Everything below is only for
-         * a composition whose artwork module lacks the primitive, and it repeats the
-         * shipped drawing rather than inventing a second look: the same colours and
-         * shapes, and `SpinnerGlyph` keeps the motion too.
+         * something waits on the user, a spinner while a turn runs, green when a turn
+         * finished unread, and the neutral idle step for a Session with nothing to
+         * report, which is every row of the recent list. Everything below is only
+         * for a composition whose artwork module lacks the primitive, and it repeats
+         * the shipped drawing rather than inventing a second look: the same colours
+         * and shapes, and `SpinnerGlyph` keeps the motion too.
          */
         const ROW_MARK = {
           wait: { state: 'warning', appearance: 'dot' },
           unread: { state: 'done', appearance: 'dot' },
           run: { state: 'ongoing', appearance: 'dot' },
+          idle: { state: 'idle', appearance: 'dot' },
         };
 
         /**
@@ -819,61 +1110,23 @@ window.__ModuleLoader__.load({
           ]));
         }
 
-        /**
-         * The pinned mark's own pin, for a composition whose artwork module lacks
-         * `IconPinFillRegular`. It repeats that icon's drawing — the same 16-unit
-         * box, the same two paths, the same one-unit join on the shaded body — because
-         * a pinned row has to come out as a pin in either composition: falling back to
-         * a disc, or to any shape the app uses for a state, would leave the one row
-         * mark that is not a state looking like one. The ink comes from the class,
-         * which is the class the shipped glyph is given too.
-         */
-        function PinGlyph(props) {
-          const size = typeof props.size === 'number' ? props.size : 14;
-          return React.createElement('svg', {
-            className: 'dshSessionInbox_pin',
-            width: size,
-            height: size,
-            viewBox: '0 0 16 16',
-            fill: 'none',
-            strokeWidth: 1,
-            'aria-hidden': 'true',
-            focusable: 'false',
-          }, [
-            React.createElement('path', {
-              key: 'body',
-              d: 'M9.96976 1.70572L13.1554 3.93629L10.9019 8.12317L11.5158 11.605L10.7192 12.7427L2.52767 7.00693L3.3243 5.86922L6.80612 5.25528L9.96976 1.70572Z',
-              fill: 'currentColor',
-              stroke: 'currentColor',
-              strokeLinejoin: 'round',
-            }),
-            React.createElement('path', {
-              key: 'needle',
-              d: 'M6.05285 9.47511C6.27284 9.16094 6.70586 9.08458 7.02003 9.30457C7.3342 9.52455 7.41055 9.95757 7.19057 10.2717L3.98587 14.4708L3.21223 13.9291L6.05285 9.47511Z',
-              fill: 'currentColor',
-            }),
-          ]);
-        }
-
         function RowMark(props) {
           const mark = ROW_MARK[props.state];
           const ShippedStateDot = primitive('StateDot');
           let glyph;
-          if (props.state === 'pinned') {
-            // The platform's own mark for a pinned row, at the size the Session list
-            // draws it, carrying the ink that mark is drawn in there.
-            const ShippedPin = primitive('IconPinFillRegular');
-            glyph = ShippedPin === undefined
-              ? React.createElement(PinGlyph, { size: 14 })
-              : React.createElement(ShippedPin, { size: 14, className: 'dshSessionInbox_pin' });
-          } else if (ShippedStateDot !== undefined && mark !== undefined) {
+          if (ShippedStateDot !== undefined && mark !== undefined) {
             glyph = React.createElement(ShippedStateDot, { state: mark.state, appearance: mark.appearance });
           } else if (props.state === 'run') {
             glyph = React.createElement(SpinnerGlyph, { size: 14 });
           } else {
+            // A recent row is the base mark and needs no class of its own: the base
+            // rule is already the platform's neutral idle step. `markOther` is the
+            // catch-all for a state this build cannot name, and an idle row is not
+            // that — naming it so would paint it in the tertiary ink instead.
             const fallback = props.state === 'wait' ? 'dshSessionInbox_markWait'
-              : props.state === 'unread' ? 'dshSessionInbox_markUnread' : 'dshSessionInbox_markOther';
-            glyph = React.createElement('span', { className: 'dshSessionInbox_mark ' + fallback, 'aria-hidden': 'true' });
+              : props.state === 'unread' ? 'dshSessionInbox_markUnread'
+                : props.state === 'idle' ? '' : 'dshSessionInbox_markOther';
+            glyph = React.createElement('span', { className: ('dshSessionInbox_mark ' + fallback).trim(), 'aria-hidden': 'true' });
           }
           // The slot is what the row's flex line measures: the spinner's 14px and the
           // dots' 10px both leave the title on one column.
@@ -882,12 +1135,42 @@ window.__ModuleLoader__.load({
 
         function InboxRow(props) {
           const row = props.row;
-          const meta = [row.state === 'wait'
-            ? waitWord(props.t, row.pendingKind)
-            : props.t(row.state === 'unread' ? 'unread' : row.state === 'pinned' ? 'pinned' : 'running')];
+          // A recent row has no state to name, and the heading above it already says
+          // why it is listed: the meta line carries where it happened and when, and
+          // stops there rather than repeating the group's own word on every row.
+          const meta = [];
+          if (row.state !== 'idle') {
+            meta.push(row.state === 'wait'
+              ? waitWord(props.t, row.pendingKind)
+              : props.t(row.state === 'unread' ? 'unread' : 'running'));
+          }
           if (row.where !== '') meta.push(row.where);
           const time = relTime(row.at, props.now, props.t);
           if (time !== '') meta.push(time);
+          const children = [
+            React.createElement(RowMark, { key: 'mark', state: row.state }),
+            React.createElement('span', { key: 'text', className: 'dshSessionInbox_main' }, [
+              React.createElement('span', { key: 'title', className: 'dshSessionInbox_title' }, row.title),
+              React.createElement('span', { key: 'meta', className: 'dshSessionInbox_meta' }, meta.join(' · ')),
+            ]),
+          ];
+          // The clear control belongs to the memory, so only a remembered row carries
+          // one: a Session in a live group is in the panel because the runtime says
+          // so, and there is nothing here to dismiss.
+          if (typeof props.onClear === 'function') {
+            children.push(React.createElement('button', {
+              key: 'clear',
+              type: 'button',
+              className: 'dshSessionInbox_clear',
+              'data-row': String(row.id),
+              title: row.title,
+              'aria-label': props.t('remove', { title: row.title }),
+              onClick: function (event) {
+                event.stopPropagation();
+                props.onClear(row.id);
+              },
+            }, '✕'));
+          }
           return React.createElement('div', {
             className: 'dshSessionInbox_row',
             role: 'button',
@@ -900,24 +1183,13 @@ window.__ModuleLoader__.load({
                 props.onOpen(row.id);
               }
             },
-          }, [
-            React.createElement(RowMark, { key: 'mark', state: row.state }),
-            React.createElement('span', { key: 'text', className: 'dshSessionInbox_main' }, [
-              React.createElement('span', { key: 'title', className: 'dshSessionInbox_title' }, row.title),
-              React.createElement('span', { key: 'meta', className: 'dshSessionInbox_meta' }, meta.join(' · ')),
-            ]),
-          ]);
+          }, children);
         }
 
         function InboxDock(props) {
           const sessions = props.useSessions((state) => state);
           const status = props.useSessionStatus((state) => state);
-          /**
-           * The runtime's pin set, through the root hook ui-workspace contributes to
-           * every scope — the same kind of standard prop `useSessions` already is
-           * here, and declared the same way, in the bundle's own inject list.
-           */
-          const pinned = props.useWorkspaces(selectPinned);
+          const archived = props.useWorkspaces(selectArchived);
           const positionPair = React.useState({ right: 20, bottom: 20 });
           const position = positionPair[0];
           const setPosition = positionPair[1];
@@ -943,11 +1215,37 @@ window.__ModuleLoader__.load({
             setTick((value) => value + 1);
           }), []);
 
-          const groups = buildGroups(sessions, status, pinned);
+          const live = showableSessions(sessions, status, archived);
+          // Two passes over the same rows, because the memory has to be settled before
+          // the recent band can be built and the memory is settled from the live
+          // groups. The first pass wants only which group each Session claimed — the
+          // one thing `buildGroups` derives that does not depend on the memory at all
+          // — and the second builds the panel from what the first one settled.
+          const claimed = buildGroups(live, []);
+          const remembered = stepRecent(recentState, recentLoaded, claimed.groups, archived, clearedRecent);
+          // The seed is spent on the moment that read it: from here on the dock's own
+          // memory is the answer, so nothing can consult an older one.
+          recentLoaded = [];
+          recentState = { stored: remembered, groups: claimed.groups };
+          const full = buildGroups(live, remembered);
+          // The count is read before the ceiling is spent, so the number on the
+          // button is the backlog itself and not the part of it that fits on the card.
+          const said = countSentence(full, t);
+          const groups = capGroups(full);
           const now = Date.now();
-          const said = countSentence(groups, t);
           /** What the button is called: the inbox, plus what is in it when there is anything. */
           const name = said.sentence === null ? t('title') : t('title') + ', ' + said.sentence;
+          /**
+           * Write the recent list whenever it says something the page has not stored
+           * yet, and only then: the list is read during render, so writing on every
+           * render would turn each unrelated notification into storage traffic and
+           * make the document's own log unreadable as evidence.
+           */
+          React.useEffect(() => {
+            if (recentState === null || differs(recentSaved.current, recentState.stored) !== true) return;
+            recentSaved.current = recentState.stored;
+            saveRecent(recentSaved.current);
+          }, [sessions, status, archived]);
 
           /**
            * Announce newly arrived attention items. The first pass only seeds what
@@ -1118,21 +1416,15 @@ window.__ModuleLoader__.load({
             }),
             React.createElement(TrayGlyph, { key: 'glyph', size: 20 }),
           ];
+          // One corner, one mark, and only ever a number: the recent list is not
+          // something owed, so with nothing counted the corner is simply empty. The
+          // running wash is the one thing up here that can say something without a
+          // figure, and it is the button's own material rather than a mark.
           if (said.state !== null) {
             fabChildren.push(React.createElement('span', {
               key: 'count',
               className: 'dshSessionInbox_dockCount ' + countClassOf(said.state),
             }, said.count));
-          } else if (said.held === true) {
-            // The corner holds one mark, never two: a number there already says
-            // "open me", so the drawer's dot is worth drawing only when there is no
-            // number to draw. The button is named with the whole sentence either way
-            // — every group, pinned included — so the dot itself says nothing.
-            fabChildren.push(React.createElement('span', {
-              key: 'count',
-              className: 'dshSessionInbox_dockDot',
-              'aria-hidden': 'true',
-            }));
           }
 
           /**
@@ -1195,6 +1487,14 @@ window.__ModuleLoader__.load({
                   openSession(id);
                   setOpen(false);
                 },
+                // Only the recent group hands one over: this callback's presence is
+                // what says a row may be dismissed.
+                onClear: key === 'recent' ? (id) => {
+                  forgetRecent(id);
+                  // A render, so the row goes at once. The list lives outside React,
+                  // so nothing else would ask for one.
+                  setTick((value) => value + 1);
+                } : undefined,
               })
             ))),
           ]);
@@ -1278,7 +1578,7 @@ window.__ModuleLoader__.load({
 
         // The one seat: the frame's overlay layer. Its standard props carry
         // everything the dock reads — the catalog, the per-Session status, and the
-        // workspace snapshot the pinned drawer comes from — so nothing is injected.
+        // workspace snapshot the archive filter comes from — so nothing is injected.
         ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: DOCK_ID,

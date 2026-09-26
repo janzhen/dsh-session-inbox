@@ -7,7 +7,7 @@
   "icon": "./icon.svg",
   "meta": {
     "title": "Session Inbox",
-    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished unread, the sessions you pinned, and sessions still running."
+    "description": "A draggable floating button at the bottom-right of the frame; opening it lists sessions waiting for you, sessions that finished unread, sessions still running, and the sessions you were most recently in."
   },
   "exports": {
     ".": "./index.js",
