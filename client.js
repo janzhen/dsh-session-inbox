@@ -163,9 +163,13 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_group { display: flex; flex-direction: column; gap: 2px; }
 .dshSessionInbox_groupHead { display: flex; align-items: center; gap: 6px; padding: 4px 8px 2px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
 .dshSessionInbox_rows { display: flex; flex-direction: column; gap: 0; }
-.dshSessionInbox_row { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border: none; border-radius: 8px; background: transparent; cursor: pointer; }
+.dshSessionInbox_row { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border-radius: 8px; background: transparent; }
 .dshSessionInbox_row:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.dshSessionInbox_row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+/* The Session's own action, and the row's only wide target. It is a real button so
+   the browser gives it Enter, Space and a focus ring; the row around it is only a
+   container, which is what keeps the clear control out of a button inside a button. */
+.dshSessionInbox_open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border: none; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dshSessionInbox_open:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 /* The dot states are StateDot's, so these classes only stand in for a composition
    whose artwork module lacks that primitive. The base is the idle dot, which is the
    bottom of the ladder rather than a state: a Session that has stopped asking and
@@ -732,10 +736,13 @@ window.__ModuleLoader__.load({
      * transition in and out of the panel, not in the raw catalog.
      * @param state - the previous moment, or null before the first one.
      * @param stored - what the document held when this page loaded.
-     * @param members - the live members now, in the order they are read.
+     * @param groups - the group each live Session is in.
+     * @param cleared - the clears that still stand, each with the group it was made in.
+     * @param known - the showable catalog by identity, which is what tells an
+     *   identity the dock can draw from one it is only holding for later.
      * @returns the identities to remember, most recent first.
      */
-    function stepRecent(state, stored, groups, archived, cleared) {
+    function stepRecent(state, stored, groups, archived, cleared, known) {
       const before = state === null ? null : state.groups;
       const filed = new Set(Array.isArray(archived) ? archived.map(String) : []);
       // A filed Session is dropped from the memory itself rather than only from the
@@ -778,7 +785,7 @@ window.__ModuleLoader__.load({
         const bumped = new Set(live);
         const rest = next.filter((id) => bumped.has(id) !== true);
         next = live.concat(rest);
-        if (next.length > RECENT_LIMIT) next = forgive(rest, groups, live);
+        if (next.length > RECENT_LIMIT) next = forgive(rest, groups, live, known);
       }
       return next;
     }
@@ -800,19 +807,27 @@ window.__ModuleLoader__.load({
      * @param live - the notices themselves, most important first.
      * @returns the identities to remember, most recent first.
      */
-    function forgive(rest, groups, live) {
+    function forgive(rest, groups, live, known) {
       const quiet = [];
       const stillLive = [];
+      const unknown = [];
       for (let i = 0; i < rest.length; i += 1) {
-        if (groups.has(rest[i]) === true) stillLive.push(rest[i]);
+        if (known !== undefined && known[rest[i]] === undefined) unknown.push(rest[i]);
+        else if (groups.has(rest[i]) === true) stillLive.push(rest[i]);
         else quiet.push(rest[i]);
       }
-      // Room is kept for the live band rather than left to the end of the slice: the
-      // quiet ones fill what is left, oldest giving way first, and a live Session is
-      // spent only once the quiet ones are exhausted. Each band keeps the order it
-      // was already in.
+      // Room is kept for the ones worth keeping rather than left to the end of a
+      // slice, and the least useful identities give way first: one the catalog cannot
+      // draw at all, then a quiet row, then — only once there is nothing else left —
+      // a Session the runtime is still reporting. Each band keeps the order it was
+      // already in, so the oldest of a band is the first to go.
       const kept = Math.max(0, RECENT_LIMIT - live.length - stillLive.length);
-      return live.concat(stillLive, quiet.slice(0, kept));
+      const quietRoom = Math.min(quiet.length, kept);
+      const unknownRoom = Math.max(0, kept - quietRoom);
+      // Never longer than the cap, whatever the moment produced: a moment can carry
+      // more notices than the memory holds, and the overflow has to be decided here
+      // rather than silently dropped by the next moment's trim.
+      return live.concat(stillLive, quiet.slice(0, quietRoom), unknown.slice(0, unknownRoom)).slice(0, RECENT_LIMIT);
     }
 
     /**
@@ -900,13 +915,17 @@ window.__ModuleLoader__.load({
      * @param groups - the groups `buildGroups` returned.
      */
     function capGroups(groups) {
+      const drawn = { groups: groups.groups };
       let room = PANEL_LIMIT;
       for (let i = 0; i < TYPE_ORDER.length; i += 1) {
         const bucket = groups[TYPE_ORDER[i][0]];
-        if (bucket.length > room) bucket.length = room;
-        room -= bucket.length;
+        // A copy, never the caller's array: the moment's own rows are what the count,
+        // the head line and the announce effect reason about, and trimming them here
+        // would quietly make all three read the ceiling as if it were the truth.
+        drawn[TYPE_ORDER[i][0]] = bucket.length > room ? bucket.slice(0, room) : bucket.slice();
+        room -= drawn[TYPE_ORDER[i][0]].length;
       }
-      return groups;
+      return drawn;
     }
 
     /**
@@ -1215,39 +1234,36 @@ window.__ModuleLoader__.load({
           ];
           // The clear control belongs to the memory, so only a remembered row carries
           // one: a Session in a live group is in the panel because the runtime says
-          // so, and there is nothing here to dismiss.
-          if (typeof props.onClear === 'function') {
-            children.push(React.createElement('button', {
+          // so, and there is nothing here to dismiss. It is a sibling of the button
+          // that opens the Session, never a child of it.
+          const clearButton = typeof props.onClear === 'function'
+            ? React.createElement('button', {
               key: 'clear',
               type: 'button',
               className: 'dshSessionInbox_clear',
               'data-row': String(row.id),
               title: row.title,
               'aria-label': props.t('remove', { title: row.title }),
-              onClick: function (event) {
-                event.stopPropagation();
-                props.onClear(row.id);
-              },
-            }, '✕'));
-          }
-          return React.createElement('div', {
-            className: 'dshSessionInbox_row',
-            role: 'button',
-            tabIndex: 0,
-            title: row.title,
-            onClick: function () { props.onOpen(row.id); },
-            onKeyDown: function (event) {
-              // Only the row's own keypress. A control inside the row — the clear
-              // button — is a tab stop of its own, and its Enter bubbles up here: read
-              // as the row's, it would open the Session the user was trying to
-              // dismiss, and the clear would never happen.
-              if (event.target !== event.currentTarget) return;
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                props.onOpen(row.id);
-              }
-            },
-          }, children);
+              onClick: function () { props.onClear(row.id); },
+            }, '✕')
+            : null;
+          // The row is a container, and the Session's own action is a button inside it.
+          // A row that *was* the button — `role="button"`, with the clear control as a
+          // child — would make that control a button inside a button: the role makes
+          // its children presentational, so the control can lose the name a screen
+          // reader would announce, and a validator calls the nesting what it is. Two
+          // real buttons side by side have no such problem, and each is activated by
+          // the browser rather than by a key handler of ours.
+          return React.createElement('div', { className: 'dshSessionInbox_row' }, [
+            React.createElement('button', {
+              key: 'open',
+              type: 'button',
+              className: 'dshSessionInbox_open',
+              title: row.title,
+              'aria-label': row.title,
+              onClick: function () { props.onOpen(row.id); },
+            }, children),
+          ].concat(clearButton === null ? [] : [clearButton]));
         }
 
         function InboxDock(props) {
@@ -1286,7 +1302,7 @@ window.__ModuleLoader__.load({
           // one thing `buildGroups` derives that does not depend on the memory at all
           // — and the second builds the panel from what the first one settled.
           const claimed = buildGroups(live, []);
-          const remembered = stepRecent(recentState, recentLoaded, claimed.groups, archived, clearedRecent);
+          const remembered = stepRecent(recentState, recentLoaded, claimed.groups, archived, clearedRecent, live.byId);
           // The seed is spent on the moment that read it: from here on the dock's own
           // memory is the answer, so nothing can consult an older one.
           recentLoaded = [];
@@ -1309,6 +1325,9 @@ window.__ModuleLoader__.load({
            */
           React.useEffect(() => {
             if (recentState === null || differs(recentSaved.current, recentState.stored) !== true) return;
+            // A page that has never stored anything has nothing to correct by writing
+            // an empty list over the absence.
+            if (recentSaved.current === null && recentState.stored.length === 0) return;
             recentSaved.current = recentState.stored;
             saveRecent(recentSaved.current);
           }, [sessions, status, archived]);

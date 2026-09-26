@@ -736,6 +736,12 @@ eq(declared('.dshSessionInbox_dockCount', 'border'), undefined, 'the number draw
 // A full-width row is content-box by default, so its own side padding would push
 // it past the body and summon a horizontal scrollbar.
 ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-width row cannot outgrow the panel by its own padding');
+// The row is a container of two buttons, so the ring belongs to the buttons rather
+// than to the row: a ring around the container would enclose the clear control too,
+// and say the whole strip is one thing a keypress would act on.
+ok(ruleHas('.dshSessionInbox_open', 'cursor: pointer'), "the Session action is the strip's pointer target");
+ok(ruleHas('.dshSessionInbox_open:focus-visible', 'outline: 2px solid var(--dsw-alias-brand-primary)'), 'and it carries the focus ring, on its own');
+ok(cssRule('.dshSessionInbox_row:focus-visible') === undefined, 'while the row itself draws no ring, because it is not the thing a keypress acts on');
 ok(cssRule('.dshSessionInbox_panelBody').includes('overflow-y: auto; overflow-x: hidden'), 'the panel body scrolls vertically only');
 // The card's width is its content's, held between a floor and a ceiling, and
 // capped by the window: the placement pass measures what this produces.
@@ -1160,12 +1166,12 @@ const clearButtonOf = (id) => {
   const children = createRoot(row.type, row.props).render().props.children;
   return children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_clear');
 };
-/** Press it the way a click does, with the event a real click would carry. */
+/** Press it the way a click does, and report whether the Session opened instead. */
 const pressClear = (id) => {
-  let stopped = 0;
-  clearButtonOf(id).props.onClick({ stopPropagation() { stopped += 1; } });
+  const before = clearBooth.record.opened.length;
+  clearButtonOf(id).props.onClick();
   clearRoot.flush();
-  return stopped;
+  return clearBooth.record.opened.length - before;
 };
 
 eq(rowsOf(readGroups(clearTree()), 'recent'), ['b:idle', 'a:idle'], 'both remembered Sessions draw before anything is cleared');
@@ -1173,9 +1179,8 @@ ok(clearButtonOf('b') !== undefined, 'a recent row carries its own clear control
 eq(clearButtonOf('b').props['aria-label'], 'remove', 'and names it through the dictionary, with the row it belongs to');
 eq(clearButtonOf('b').props.title, 'b'.toUpperCase(), 'the title is the row it would remove, so a hover explains itself');
 
-const stopped = pressClear('b');
-eq(stopped, 1, 'the control stops the click from reaching the row, so clearing is not also opening');
-eq(clearRoot.render().props.children.length >= 0, true, 'and nothing about the dock threw on the way');
+const openedInstead = pressClear('b');
+eq(openedInstead, 0, 'clearing is not also opening: the control is a sibling of the action, not a child of it');
 eq(rowsOf(readGroups(clearTree()), 'recent'), ['a:idle'], 'the cleared row leaves the panel');
 eq(clearRemembered(), ['a'], 'and leaves the memory');
 
@@ -1211,41 +1216,26 @@ pressClear('b');
 eq(rowsOf(readGroups(clearTree()), 'recent'), [], 'clearing them all leaves the recent group gone');
 eq(clearRemembered(), [], 'with nothing left in the memory either');
 
-// Keyboard activation reaches the control, not the row behind it. A button inside a
-// row still bubbles its keydown, so a row that only reads `event.key` would swallow
-// Enter on "remove" and open the Session instead — one keystroke, the wrong verb.
+// The row's two controls are siblings and both are real buttons, which is what gives
+// each one Enter, Space and a focus ring from the browser, and what keeps the clear
+// control from being a button inside a button — where the outer role would make it
+// presentational and a screen reader could lose the name that says what it does.
 const kbBooth = booth(plugin, undefined, seedRecent(['kb', 'other']));
 const kbRoot = dockRoot(kbBooth.dock, {
   sessions: snapshot([session('kb'), session('other')]),
   status: statuses({}),
   workspaces: workspaceSnapshot([]),
 });
-const kbRow = rowElement(openedTree(kbRoot), 'kb');
-const kbDiv = createRoot(kbRow.type, kbRow.props).render();
+const kbDiv = createRoot(rowElement(openedTree(kbRoot), 'kb').type, rowElement(openedTree(kbRoot), 'kb').props).render();
+const kbOpen = kbDiv.props.children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_open');
 const kbClear = kbDiv.props.children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_clear');
-const openedBefore = kbBooth.record.opened.length;
-let preventedByKey = 0;
-kbClear.props.onClick({ stopPropagation() {} });
-kbDiv.props.onKeyDown({
-  key: 'Enter',
-  target: kbClear,
-  currentTarget: kbDiv,
-  preventDefault() { preventedByKey += 1; },
-});
-eq(preventedByKey, 0, 'a keypress on the clear control is not dealt with by the row it sits in');
-eq(kbBooth.record.opened.length, openedBefore, 'so Enter on the control does not open the Session behind it');
-
-// The row's own keyboard path still works, which is what makes that guard a guard
-// rather than a way of ignoring the keyboard altogether.
-let preventedOnRow = 0;
-kbDiv.props.onKeyDown({
-  key: 'Enter',
-  target: kbDiv,
-  currentTarget: kbDiv,
-  preventDefault() { preventedOnRow += 1; },
-});
-eq(preventedOnRow, 1, 'Enter on the row itself is still handled by the row');
-eq(kbBooth.record.opened.length, openedBefore + 1, 'and opens the Session');
+eq(kbDiv.props.role, undefined, 'the row is a container, not a button');
+eq(kbOpen.type, 'button', 'the Session action is a real button, so the browser activates it from the keyboard');
+eq(kbOpen.props['aria-label'], 'KB', 'and it is named for the Session it opens');
+eq(kbClear.type, 'button', 'the clear control is a real button too');
+eq(kbClear.props['aria-label'], 'remove', 'named for what it removes');
+const openChildren = kbOpen.props.children.map((node) => node.props === undefined ? '' : node.props.className);
+eq(openChildren.includes('dshSessionInbox_clear'), false, 'and the clear control is not one of the action button’s children, so neither role swallows the other');
 
 // ---------------------------------------------------------------------------
 // 4. Groups: precedence, the recent list, and the panel's own ceiling.
@@ -1295,7 +1285,9 @@ eq(rowElement(tree, 'a').props.row.laterAt, undefined, 'a row carries no deferra
 /** The mark slot one row draws, through the row component and the mark component. */
 const markSlotOf = (id) => {
   const row = rowElement(tree, id);
-  return drawDeep(createRoot(row.type, row.props).render().props.children[0], 1);
+  // The row is a container: its first child is the button that opens the Session,
+  // and the mark is the first thing inside that button.
+  return drawDeep(createRoot(row.type, row.props).render().props.children[0].props.children[0], 1);
 };
 /** The state mark inside that slot, drawn down to the element carrying the state. */
 const marks = (id) => drawDeep(markSlotOf(id).props.children[0], 2);
@@ -1375,7 +1367,9 @@ const bareRoot = dockRoot(bareDockBooth.dock, bareLive);
 const bareTree = pressFab(bareRoot);
 const bareSlotOf = (id) => {
   const row = rowElement(bareTree, id);
-  return drawDeep(createRoot(row.type, row.props).render().props.children[0], 1);
+  // The row is a container: its first child is the button that opens the Session,
+  // and the mark is the first thing inside that button.
+  return drawDeep(createRoot(row.type, row.props).render().props.children[0].props.children[0], 1);
 };
 const bareMarkOf = (id) => drawDeep(bareSlotOf(id).props.children[0], 3);
 
