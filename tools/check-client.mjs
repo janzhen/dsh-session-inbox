@@ -423,7 +423,6 @@ function workspaceSnapshot(archivedSessionIds, extra) {
     phase: 'ready',
     state: 'idle',
     archivedSessionIds,
-    archivedSessionIds: [],
   }, extra);
 }
 
@@ -925,6 +924,40 @@ const dupRoot = dockRoot(dupBooth.dock, {
 });
 eq(recentRowsOf(dupRoot), ['dup:idle', 'other:idle'], 'a repeated identity draws one row, on its first mention');
 eq(rememberedIn(dupBooth), ['dup', 'other'], 'and holds one place in the memory');
+
+// A document longer than the cap is trimmed before it is consulted, not after. The
+// two orders differ for exactly one Session: the one sitting past the ten. Read as
+// already-seen it is never noticed, and then the trim drops it — so a Session that
+// was running when the page opened, the one thing the first moment exists to file,
+// would leave neither a row nor a memory when its turn ended.
+const pastBooth = booth(plugin, undefined, seedRecent(['dead0', 'dead1', 'dead2', 'dead3', 'dead4', 'dead5', 'dead6', 'dead7', 'dead8', 'dead9', 'alive']));
+const pastLive = {
+  sessions: snapshot(['dead0', 'dead1', 'dead2', 'dead3', 'dead4', 'dead5', 'dead6', 'dead7', 'dead8', 'dead9', 'alive'].map((id) => session(id))),
+  status: statuses({ alive: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const pastRoot = dockRoot(pastBooth.dock, pastLive);
+pastRoot.flush();
+eq(rememberedIn(pastBooth).includes('alive'), true, 'a Session running on load is remembered even when the document already overflowed the cap');
+pastLive.status = statuses({});
+pastRoot.flush();
+eq(recentRowsOf(pastRoot).includes('alive:idle'), true, 'so its way back survives the turn it was running');
+
+// An entry that is not an identity is not an identity: a value the document cannot
+// vouch for is dropped rather than coerced into a name that no Session can have.
+for (const [payload, label] of [
+  ['["ok",{"x":1},"ok2"]', 'an object among the identities'],
+  ['[["deep"],"ok","ok2"]', 'a nested array among the identities'],
+  ['["ok",null,"ok2"]', 'a null among the identities'],
+]) {
+  const oddBooth = booth(plugin, undefined, { [RECENT_KEY]: payload });
+  const oddRoot = dockRoot(oddBooth.dock, {
+    sessions: snapshot([session('ok'), session('ok2')]),
+    status: statuses({}),
+    workspaces: workspaceSnapshot([]),
+  });
+  eq(recentRowsOf(oddRoot), ['ok:idle', 'ok2:idle'], label + ' is dropped, and the identities beside it are kept');
+}
 
 // A document this build cannot read is not a document to repair: a first run, a
 // value another build wrote, a hand-edited string — all of them read as "nothing

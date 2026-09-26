@@ -448,14 +448,19 @@ window.__ModuleLoader__.load({
         if (raw === null) return [];
         const value = JSON.parse(raw);
         if (Array.isArray(value) !== true) return [];
-        // An identity appears once, on its first mention. Nothing this plugin writes
-        // repeats one, so a repeat can only come from a document that has been edited
-        // or written by something else — and it would otherwise draw a second row
-        // under a duplicate key and hold a second place in the memory.
+        // An entry has to be an identity to be read as one, and an identity appears
+        // once. Neither is a thing this plugin can write — it stores the identities
+        // the catalog handed it, each on its first mention — so both can only come
+        // from a document that has been edited or written by something else. Coercing
+        // instead would invent a name no Session can have (`[object Object]`,
+        // `a,b`), spend one of the ten places on it, and write it back on the next
+        // change; a repeat would draw a second row under a duplicate key.
         const ids = [];
         const seen = new Set();
         for (let i = 0; i < value.length; i += 1) {
-          const id = String(value[i]);
+          const entry = value[i];
+          if (typeof entry !== 'string' && typeof entry !== 'number') continue;
+          const id = String(entry);
           if (seen.has(id) === true) continue;
           seen.add(id);
           ids.push(id);
@@ -739,6 +744,11 @@ window.__ModuleLoader__.load({
       let next = (state === null ? stored : state.stored)
         .filter((id) => filed.has(id) !== true)
         .slice(0, RECENT_LIMIT);
+      // What the memory holds from here on, and the only thing the "already seen"
+      // test may consult: a document that arrived longer than the cap leaves the
+      // Sessions past the tenth out of `next`, so treating them as seen would drop
+      // them from the memory without ever having noticed them.
+      const held = new Set(next);
       // Clearing is spent by a later notice and not by time. The clear records the
       // group the Session was in when it was made, and it stands for as long as that
       // group is the one the Session is still in — so a turn that keeps running cannot
@@ -761,7 +771,7 @@ window.__ModuleLoader__.load({
         // the user already had going, and it belongs at the front. After that, moving
         // house is a notice whether or not the Session was already live — which is what
         // puts a turn that just finished above one that is still asking.
-        const seen = before === null ? stored.indexOf(id) >= 0 : before.get(id) === groups.get(id);
+        const seen = before === null ? held.has(id) === true : before.get(id) === groups.get(id);
         if (seen !== true) live.push(id);
       }
       if (live.length > 0) {
