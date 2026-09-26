@@ -535,6 +535,11 @@ function hintOf(tree) {
   return textOf(nodes[0]);
 }
 
+/** How many Sessions one page has asked the runtime to open, ever. */
+function edgeOpened(booth) {
+  return booth.record.opened.length;
+}
+
 /** The recent rows a dock draws, with its panel opened if it was shut. */
 function recentRowsOf(root) {
   return rowsOf(readGroups(openedTree(root)), 'recent');
@@ -996,6 +1001,68 @@ capRoot.flush();
 eq(capRemembered().length, 10, 'the list remembers ten Sessions and no more');
 eq(capRemembered(), capIds.slice(4).reverse(), 'and it is the four oldest notices that fall off, not the four least recently rendered');
 
+// The place the cap frees is taken from the quietest Session, never from one that is
+// still live. Evicting by age alone would take it from a Session whose turn is
+// running — and because that Session never leaves its group, it is never noticed
+// again either, so when the turn finally ends it would be in no group and no memory
+// at all. Quiet rows sit at the tail, so the tail is where the room comes from.
+const evictBooth = booth(plugin, 'what the cap forgives');
+const evictIds = ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'];
+const evictLive = {
+  sessions: snapshot(evictIds.concat(['k0', 'k1']).map((id) => session(id))),
+  status: statuses(Object.fromEntries(evictIds.map((id) => [id, { running: true }]))),
+  workspaces: workspaceSnapshot([]),
+};
+const evictRoot = dockRoot(evictBooth.dock, evictLive);
+const evictRemembered = () => rememberedIn(evictBooth);
+evictRoot.flush();
+eq(evictRemembered().length, 10, 'ten running Sessions fill the memory');
+
+evictLive.status = statuses(Object.assign(
+  Object.fromEntries(evictIds.map((id) => [id, { running: true }])),
+  { k0: { completionUnread: true } },
+));
+evictRoot.flush();
+eq(evictRemembered().includes('s0'), true, 'a Session that was already held is not what the cap forgives first');
+
+evictLive.status = statuses({
+  s0: { running: true }, s1: { running: true }, s2: { running: true }, s3: { running: true },
+  s4: { running: true }, s5: { running: true }, s6: { running: true }, s7: { running: true },
+  s8: { running: true }, k0: { running: true }, k1: { running: true },
+});
+evictRoot.flush();
+eq(evictRemembered().includes('s0'), true, 'and one that is live is still not the one forgiveness lands on');
+eq(evictRemembered().indexOf('k0') >= 0, true, 'while a Session that is live is kept');
+
+// A preserved Session has to survive its own turn: the point of keeping it is that
+// its way back is still there once it stops.
+evictLive.status = statuses({ k0: { running: true } });
+evictRoot.flush();
+eq(recentRowsOf(evictRoot).includes('s0:idle'), true, 'and a kept Session draws its recent row once it goes quiet');
+
+// The same property where it matters most: one Session runs for a long time while
+// ten others are noticed, one after another. The long turn must still be there when
+// it ends, however many notices came and went while it ran.
+const longBooth = booth(plugin, 'a long turn under the cap');
+const longQuiet = Array.from({ length: 10 }, (_, at) => 'q' + at);
+const longLive = {
+  sessions: snapshot(['lr'].concat(longQuiet).map((id, at) => session(id, { updatedAt: 2000 - at }))),
+  status: statuses({ lr: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const longRoot = dockRoot(longBooth.dock, longLive);
+longRoot.flush();
+for (const id of longQuiet) {
+  longLive.status = statuses({ lr: { running: true }, [id]: { running: true } });
+  longRoot.flush();
+  longLive.status = statuses({ lr: { running: true } });
+  longRoot.flush();
+}
+eq(rememberedIn(longBooth).includes('lr'), true, 'a long turn is not evicted by ten notices that come and go while it runs');
+longLive.status = statuses({});
+longRoot.flush();
+eq(recentRowsOf(longRoot).includes('lr:idle'), true, 'so its way back is there when the turn finally ends');
+
 // Every Session goes quiet at once. The recent list is the only group left, so it
 // is also where the panel's own ceiling shows: ten remembered, ten drawn, and the
 // four the cap forgot are simply gone.
@@ -1143,6 +1210,42 @@ eq(rowsOf(readGroups(clearTree()), 'recent'), ['b:idle'], 'clearing another Sess
 pressClear('b');
 eq(rowsOf(readGroups(clearTree()), 'recent'), [], 'clearing them all leaves the recent group gone');
 eq(clearRemembered(), [], 'with nothing left in the memory either');
+
+// Keyboard activation reaches the control, not the row behind it. A button inside a
+// row still bubbles its keydown, so a row that only reads `event.key` would swallow
+// Enter on "remove" and open the Session instead — one keystroke, the wrong verb.
+const kbBooth = booth(plugin, undefined, seedRecent(['kb', 'other']));
+const kbRoot = dockRoot(kbBooth.dock, {
+  sessions: snapshot([session('kb'), session('other')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+});
+const kbRow = rowElement(openedTree(kbRoot), 'kb');
+const kbDiv = createRoot(kbRow.type, kbRow.props).render();
+const kbClear = kbDiv.props.children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_clear');
+const openedBefore = kbBooth.record.opened.length;
+let preventedByKey = 0;
+kbClear.props.onClick({ stopPropagation() {} });
+kbDiv.props.onKeyDown({
+  key: 'Enter',
+  target: kbClear,
+  currentTarget: kbDiv,
+  preventDefault() { preventedByKey += 1; },
+});
+eq(preventedByKey, 0, 'a keypress on the clear control is not dealt with by the row it sits in');
+eq(kbBooth.record.opened.length, openedBefore, 'so Enter on the control does not open the Session behind it');
+
+// The row's own keyboard path still works, which is what makes that guard a guard
+// rather than a way of ignoring the keyboard altogether.
+let preventedOnRow = 0;
+kbDiv.props.onKeyDown({
+  key: 'Enter',
+  target: kbDiv,
+  currentTarget: kbDiv,
+  preventDefault() { preventedOnRow += 1; },
+});
+eq(preventedOnRow, 1, 'Enter on the row itself is still handled by the row');
+eq(kbBooth.record.opened.length, openedBefore + 1, 'and opens the Session');
 
 // ---------------------------------------------------------------------------
 // 4. Groups: precedence, the recent list, and the panel's own ceiling.
@@ -1576,6 +1679,29 @@ markRoot.flush();
 markTree = markRoot.render();
 eq(badgeOf(markTree), null, 'the last counted row clearing takes the number away');
 eq(dotNode(markTree), null, 'and nothing takes its place');
+
+// ---------------------------------------------------------------------------
+// 8b. The ceiling is a limit on the drawing, and on nothing else.
+//
+// The rows a moment produces and the rows the panel can show are two different
+// things, and the announce effect reasons about the first: read from the drawn rows,
+// a Session pushed off a full card would look like one that had gone away, and the
+// page would announce a turn as finished while it was still running — spending the
+// edge, so the real completion would never be announced at all.
+// ---------------------------------------------------------------------------
+
+const fullBooth = booth(plugin, 'the full set and the drawn set');
+const wideIds = Array.from({ length: 14 }, (_, at) => 'w' + String(at).padStart(2, '0'));
+const wideLive = {
+  sessions: snapshot(wideIds.map((id, at) => session(id, { updatedAt: 1000 + at }))),
+  status: statuses(Object.fromEntries(wideIds.map((id) => [id, { pendingInteraction: { key: 'k', kind: 'question', sessionId: id } }]))),
+  workspaces: workspaceSnapshot([]),
+};
+const wideRoot = dockRoot(fullBooth.dock, wideLive);
+const wideTree = openedTree(wideRoot);
+const allRows = groupOrder(wideTree).reduce((total, label) => total + readGroups(wideTree)[label].length, 0);
+eq(allRows, 10, 'the card draws ten rows');
+eq(!!badgeOf(wideTree), true, 'while the number on the button is the backlog itself, which is fourteen');
 
 // ---------------------------------------------------------------------------
 // 7. Placement: the card is measured, and clamped into the window.

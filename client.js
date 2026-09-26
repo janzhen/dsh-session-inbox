@@ -776,9 +776,43 @@ window.__ModuleLoader__.load({
       }
       if (live.length > 0) {
         const bumped = new Set(live);
-        next = live.concat(next.filter((id) => bumped.has(id) !== true)).slice(0, RECENT_LIMIT);
+        const rest = next.filter((id) => bumped.has(id) !== true);
+        next = live.concat(rest);
+        if (next.length > RECENT_LIMIT) next = forgive(rest, groups, live);
       }
       return next;
+    }
+
+    /**
+     * What the cap forgives when a notice makes the list one too long.
+     *
+     * Not simply the oldest. A Session the runtime is still reporting must be kept:
+     * it never leaves its group, so it is never noticed again on its own, and losing
+     * its place loses it for good — when the turn finally ends it would be in no
+     * group and in no memory at all. That is the Session the memory exists for.
+     *
+     * So the room comes from the quiet ones, oldest first, and a live Session is
+     * spent only when there is nothing quiet left. The notices being added are live
+     * by definition and are placed ahead of everything.
+     *
+     * @param rest - the identities already remembered, in order, minus the notices.
+     * @param groups - the group each live Session is in; anything absent is quiet.
+     * @param live - the notices themselves, most important first.
+     * @returns the identities to remember, most recent first.
+     */
+    function forgive(rest, groups, live) {
+      const quiet = [];
+      const stillLive = [];
+      for (let i = 0; i < rest.length; i += 1) {
+        if (groups.has(rest[i]) === true) stillLive.push(rest[i]);
+        else quiet.push(rest[i]);
+      }
+      // Room is kept for the live band rather than left to the end of the slice: the
+      // quiet ones fill what is left, oldest giving way first, and a live Session is
+      // spent only once the quiet ones are exhausted. Each band keeps the order it
+      // was already in.
+      const kept = Math.max(0, RECENT_LIMIT - live.length - stillLive.length);
+      return live.concat(stillLive, quiet.slice(0, kept));
     }
 
     /**
@@ -1203,6 +1237,11 @@ window.__ModuleLoader__.load({
             title: row.title,
             onClick: function () { props.onOpen(row.id); },
             onKeyDown: function (event) {
+              // Only the row's own keypress. A control inside the row — the clear
+              // button — is a tab stop of its own, and its Enter bubbles up here: read
+              // as the row's, it would open the Session the user was trying to
+              // dismiss, and the clear would never happen.
+              if (event.target !== event.currentTarget) return;
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 props.onOpen(row.id);
@@ -1252,11 +1291,13 @@ window.__ModuleLoader__.load({
           // memory is the answer, so nothing can consult an older one.
           recentLoaded = [];
           recentState = { stored: remembered, groups: claimed.groups };
+          // `full` is every row this moment produced; `drawn` is the ten of them the
+          // card has room for. Everything that reasons about the Sessions themselves
+          // reads `full` — the count, the head line, the announce effect — because the
+          // ceiling is a limit on the drawing and on nothing else.
           const full = buildGroups(live, remembered);
-          // The count is read before the ceiling is spent, so the number on the
-          // button is the backlog itself and not the part of it that fits on the card.
           const said = countSentence(full, t);
-          const groups = capGroups(full);
+          const drawn = capGroups(full);
           const now = Date.now();
           /** What the button is called: the inbox, plus what is in it when there is anything. */
           const name = said.sentence === null ? t('title') : t('title') + ', ' + said.sentence;
@@ -1288,8 +1329,13 @@ window.__ModuleLoader__.load({
                 current.set(String(rows[i].id) + '|' + kind, rows[i]);
               }
             };
-            collect(groups.waiting, 'wait');
-            collect(groups.unread, 'unread');
+            // The uncapped groups, not the drawn ones: the panel's ceiling is a limit
+            // on what the card shows, and reading it here would let a row pushed off
+            // the card read as a turn that had ended — announcing a completion that
+            // never happened, and spending the real one's edge — while a row that came
+            // back on would be announced a second time for the same request.
+            collect(full.waiting, 'wait');
+            collect(full.unread, 'unread');
             const watching = pageHasFocus();
             current.forEach((row, key) => {
               if (notice.seen.has(key) === true) return;
@@ -1309,8 +1355,8 @@ window.__ModuleLoader__.load({
              * announced once, by the loop above.
              */
             const runningNow = new Set();
-            for (let i = 0; i < groups.running.length; i += 1) {
-              runningNow.add(String(groups.running[i].id));
+            for (let i = 0; i < full.running.length; i += 1) {
+              runningNow.add(String(full.running[i].id));
             }
             if (notice.primed === true && watching === false) {
               notice.running.forEach((id) => {
@@ -1528,7 +1574,7 @@ window.__ModuleLoader__.load({
           // count reads to decide which type it is showing.
           const bodyChildren = [];
           for (let i = 0; i < TYPE_ORDER.length; i += 1) {
-            const rows = groups[TYPE_ORDER[i][0]];
+            const rows = drawn[TYPE_ORDER[i][0]];
             if (rows.length > 0) bodyChildren.push(renderGroup(TYPE_ORDER[i][0], t(TYPE_ORDER[i][0]), rows));
           }
           if (bodyChildren.length === 0) {
