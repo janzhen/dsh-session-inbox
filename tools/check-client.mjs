@@ -741,6 +741,10 @@ ok(cssRule('.dshSessionInbox_row').includes('box-sizing: border-box'), 'a full-w
 // and say the whole strip is one thing a keypress would act on.
 ok(ruleHas('.dshSessionInbox_open', 'cursor: pointer'), "the Session action is the strip's pointer target");
 ok(ruleHas('.dshSessionInbox_open:focus-visible', 'outline: 2px solid var(--dsw-alias-brand-primary)'), 'and it carries the focus ring, on its own');
+// Revealed on hover means never revealed where nothing can hover, and the control is
+// still a real button under a finger: the one place it is drawn at rest.
+ok(sheet().includes('@media (hover: none)'), 'the sheet answers for a device that cannot hover');
+ok(ruleHas('  .dshSessionInbox_clear', 'opacity: 1'), 'by drawing the clear control at rest there, so it is never an invisible tap target');
 ok(cssRule('.dshSessionInbox_row:focus-visible') === undefined, 'while the row itself draws no ring, because it is not the thing a keypress acts on');
 ok(cssRule('.dshSessionInbox_panelBody').includes('overflow-y: auto; overflow-x: hidden'), 'the panel body scrolls vertically only');
 // The card's width is its content's, held between a floor and a ceiling, and

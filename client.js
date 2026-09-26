@@ -216,6 +216,12 @@ window.__ModuleLoader__.load({
    matches the panel's close control, because both of them dismiss something. */
 .dshSessionInbox_clear { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 13px; line-height: 1; opacity: 0; cursor: pointer; }
 .dshSessionInbox_row:hover .dshSessionInbox_clear, .dshSessionInbox_clear:focus-visible { opacity: 1; }
+/* Where nothing can hover, the reveal never happens and the control would sit
+   invisible under a finger while still clearing the row. It is drawn at rest there
+   instead: a control that cannot be discovered is worse than one more mark on a row. */
+@media (hover: none) {
+  .dshSessionInbox_clear { opacity: 1; }
+}
 .dshSessionInbox_clear:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .dshSessionInbox_clear:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 .dshSessionInbox_title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -812,8 +818,11 @@ window.__ModuleLoader__.load({
       const stillLive = [];
       const unknown = [];
       for (let i = 0; i < rest.length; i += 1) {
-        if (known !== undefined && known[rest[i]] === undefined) unknown.push(rest[i]);
-        else if (groups.has(rest[i]) === true) stillLive.push(rest[i]);
+        // Liveness is asked first, and deliberately: a Session the runtime is still
+        // reporting is the one identity that cannot win its place back on its own, so
+        // nothing about the catalog may band it as the least useful thing here.
+        if (groups.has(rest[i]) === true) stillLive.push(rest[i]);
+        else if (known !== undefined && known[rest[i]] === undefined) unknown.push(rest[i]);
         else quiet.push(rest[i]);
       }
       // Room is kept for the ones worth keeping rather than left to the end of a
