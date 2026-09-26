@@ -899,6 +899,33 @@ const overRoot = dockRoot(overBooth.dock, {
 const overRows = recentRowsOf(overRoot);
 eq(rememberedIn(overBooth), overIds.slice(0, 10), 'a document longer than the cap is trimmed to the ten most recent it holds');
 
+// Filing a Session frees its place rather than merely emptying it: a document that
+// spends two of its ten on filed identities still remembers ten reachable ones, and
+// trimming happens after the filter so nothing reachable is dropped for a place a
+// filed Session was never going to keep.
+const filedBooth = booth(plugin, undefined, seedRecent(['arch1', 'arch2', 'k00', 'k01', 'k02', 'k03', 'k04', 'k05', 'k06', 'k07', 'k08', 'k09', 'k10']));
+const filedIds = Array.from({ length: 11 }, (_, at) => 'k' + String(at).padStart(2, '0'));
+const filedRoot = dockRoot(filedBooth.dock, {
+  sessions: snapshot(['arch1', 'arch2'].concat(filedIds).map((id, at) => session(id, { updatedAt: 9900 - at }))),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([], { archivedSessionIds: ['arch1', 'arch2'] }),
+});
+const filedDrawn = recentRowsOf(filedRoot);
+eq(rememberedIn(filedBooth), filedIds.slice(0, 10), 'a filed identity frees its place instead of holding one, so ten reachable Sessions are still remembered');
+eq(filedDrawn.length, 10, 'and ten of them draw');
+eq(filedDrawn.includes('k09:idle'), true, 'including the one a filed identity would otherwise have displaced');
+
+// A document holding the same identity twice is one Session, not two: the second
+// entry would draw a second row under a duplicate key and hold a second place.
+const dupBooth = booth(plugin, undefined, seedRecent(['dup', 'other', 'dup']));
+const dupRoot = dockRoot(dupBooth.dock, {
+  sessions: snapshot([session('dup', { updatedAt: 200 }), session('other', { updatedAt: 100 })]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+});
+eq(recentRowsOf(dupRoot), ['dup:idle', 'other:idle'], 'a repeated identity draws one row, on its first mention');
+eq(rememberedIn(dupBooth), ['dup', 'other'], 'and holds one place in the memory');
+
 // A document this build cannot read is not a document to repair: a first run, a
 // value another build wrote, a hand-edited string — all of them read as "nothing
 // remembered", and the page goes on working with a list in memory.

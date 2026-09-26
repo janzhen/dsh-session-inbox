@@ -448,7 +448,19 @@ window.__ModuleLoader__.load({
         if (raw === null) return [];
         const value = JSON.parse(raw);
         if (Array.isArray(value) !== true) return [];
-        return value.map(String);
+        // An identity appears once, on its first mention. Nothing this plugin writes
+        // repeats one, so a repeat can only come from a document that has been edited
+        // or written by something else — and it would otherwise draw a second row
+        // under a duplicate key and hold a second place in the memory.
+        const ids = [];
+        const seen = new Set();
+        for (let i = 0; i < value.length; i += 1) {
+          const id = String(value[i]);
+          if (seen.has(id) === true) continue;
+          seen.add(id);
+          ids.push(id);
+        }
+        return ids;
       } catch (error) {
         return [];
       }
@@ -724,8 +736,9 @@ window.__ModuleLoader__.load({
       // A filed Session is dropped from the memory itself rather than only from the
       // drawing: leaving it in would let an archived identity hold one of the ten
       // places, quietly evicting a Session the user can still reach.
-      let next = (state === null ? stored : state.stored).slice(0, RECENT_LIMIT)
-        .filter((id) => filed.has(id) !== true);
+      let next = (state === null ? stored : state.stored)
+        .filter((id) => filed.has(id) !== true)
+        .slice(0, RECENT_LIMIT);
       // Clearing is spent by a later notice and not by time. The clear records the
       // group the Session was in when it was made, and it stands for as long as that
       // group is the one the Session is still in — so a turn that keeps running cannot
@@ -735,8 +748,10 @@ window.__ModuleLoader__.load({
       for (const [id, held] of Array.from(cleared)) {
         if (held !== (groups.get(id) ?? '')) cleared.delete(id);
       }
-      // Iterated in the order the groups were built, which is the order the panel
-      // reads, so two notices in one moment keep that order at the front.
+      // Iterated in catalog order, which is the order the groups were built in. Two
+      // notices in one moment therefore settle by the catalog rather than by the
+      // panel's own precedence — a distinction that only shows for a single moment,
+      // and which the next notice resolves.
       const live = [];
       for (const id of groups.keys()) {
         if (cleared.has(id) === true) continue;
