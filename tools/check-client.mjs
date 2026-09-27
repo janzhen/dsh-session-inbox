@@ -23,12 +23,9 @@
  * do to it, the one document it is kept in, group precedence and every row mark,
  * the count's type and number — and the sentence the panel head, the tooltip and
  * the accessible name share — with the recent list kept out of that number, the
- * running wash's showing state and the stylesheet facts behind it, and the measured
- * panel placement. It does not check pixels or real app integration — that stays
- * with the browser. The wash is the clearest example of that line: this harness can
- * prove the class is on the button exactly when a Session is running and that the
- * rule it names is the accent at one strength on one period, and it cannot prove
- * the result reads as "in flight" to anyone looking at it.
+ * corner's one mark and the absence of anything beside it, and the measured panel
+ * placement. It does not check pixels or real app integration — that stays with
+ * the browser.
  *
  * Run: node tools/check-client.mjs
  */
@@ -505,22 +502,17 @@ function dotNode(tree) {
   return findAll(tree, (node) => node.props.className === 'dshSessionInbox_dockDot')[0] ?? null;
 }
 
-/** The running wash the button always carries, as whether it is showing. The
- * element is mounted either way — that is the point of it — so what a check reads
- * is the class that fades it in, and the fact that it stays out of the a11y tree
- * while the button's own name does the reporting. */
+/** The running wash the button used to carry, which it no longer does. The corner
+ * holds a number or nothing, and the material never moves, so every check that
+ * reads this is asserting its absence: a node here is the turning disc coming back
+ * — the one animation this plugin owned, and the one it gave up. */
 function washOf(tree) {
-  const nodes = findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className.startsWith('dshSessionInbox_wash'));
-  if (nodes.length === 0) return null;
-  return {
-    on: nodes[0].props.className.includes('dshSessionInbox_washOn'),
-    hidden: nodes[0].props['aria-hidden'] === 'true',
-  };
+  return findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className.startsWith('dshSessionInbox_wash'))[0] ?? null;
 }
 
-/** The button's tray glyph, found by what it is rather than by where it sits: the
- * wash is a sibling of it, and a layer added in front must not be able to hide it
- * from a check that used to count children. */
+/** The button's tray glyph, found by what it is rather than by where it sits: a
+ * layer added in front must not be able to hide it from a check that used to count
+ * children. */
 function glyphOf(tree) {
   const children = fabOf(tree).props.children;
   const list = Array.isArray(children) === true ? children : [children];
@@ -707,22 +699,13 @@ ok(ruleHas('.dshSessionInbox_dockCount', 'color: var(--dshSessionInbox-ink)'), '
 // The corner holds one mark, and it is the number: the recent list is not something
 // owed, so there is nothing else for the corner to draw.
 ok(ruleHas('.dshSessionInbox_dockCount', 'top: -3px; right: -3px'), 'the number sits in the button corner it declares');
-// The running wash is the button's own material rather than a third thing the
-// corner could hold. It names the system accent at one fixed strength, turns on a
-// period of its own, and is always mounted so the turn is continuous; only the
-// class the script adds changes, and that class fades rather than mounts.
-ok(ruleHas('.dshSessionInbox_wash', 'color-mix(in srgb, var(--dsw-alias-brand-primary-new-colorprimary-new-color) 16%, transparent)'), 'the running wash is the system accent at one fixed strength');
-ok(ruleHas('.dshSessionInbox_wash', 'conic-gradient'), 'the wash is a gradient inside the disc rather than a ring drawn beside it');
-ok(ruleHas('.dshSessionInbox_wash', '6s linear infinite'), 'the wash turns on its own slow period, far under the row spinners');
-ok(ruleHas('.dshSessionInbox_wash', 'opacity: 0') && ruleHas('.dshSessionInbox_washOn', 'opacity: 1'), 'the wash is faded in by its class rather than mounted by it');
-ok(cssRule('.dshSessionInbox_wash').includes('transition: opacity 240ms'), 'the wash arrives over a fade rather than a jump');
-ok(ruleHas('.dshSessionInbox_wash', 'z-index: -1'), 'the wash sits over the fill and under everything the button draws on top of itself');
-ok(cssRule('.dshSessionInbox_wash').includes('pointer-events: none'), 'the wash never takes a pointer from the drag handle it covers');
-// The number opts out of the app's superellipse because it is a small pill. The
-// wash must not: it has to be the button's own shape, and pinning it to a circle
-// would leave the lobes short of the disc on its diagonals.
-ok(cssRule('.dshSessionInbox_wash').includes('corner-shape') === false, "the wash takes the button's own corner shape rather than pinning a circle inside it");
-ok(sheet().includes('.dshSessionInbox_wash { animation: none; }'), 'the wash keeps its shape and loses its turn for a reader who asked for less motion');
+// The button carries no state of its own. The wash that used to turn inside the
+// disc for as long as anything was running is gone, rules and all — and with it the
+// only animation this plugin owned, because motion on a state that asks nothing of
+// the user is not something the corner should spend.
+for (const gone of ['dshSessionInbox_wash', 'dshSessionInboxWash']) {
+  ok(sheet().includes(gone) === false, 'no rule survives for the running wash: ' + gone);
+}
 // The app paints every corner as a superellipse — `--dsw-corner-shape` on `:root`,
 // applied to `*` under `@supports` — and a radius alone cannot hold a shape against
 // that. The number declares a round one, so it opts back out the way the app's own
@@ -1403,10 +1386,9 @@ eq(bareSlotOf('c').props.className, 'dshSessionInbox_markSlot', 'the fallback sp
 // than counted in it, and the recent list joins neither the number nor the button's
 // own name: a way back to a Session that has stopped asking is not something owed.
 // The panel's head, the button's tooltip and its accessible name all read one
-// sentence, so they are checked together. The one surface running does own is the
-// button's material, so each case carries the wash's showing state too — and because
-// these cases run with the card open, that state is also where "opening the panel
-// does not quiet the button" is held.
+// sentence, so they are checked together. Running is reported in that sentence
+// rather than counted in the number, and these cases run with the card open: what
+// the corner draws is the number, and the rows behind it are where running is drawn.
 // ---------------------------------------------------------------------------
 
 const signalBooth = booth(plugin, 'the count');
@@ -1441,7 +1423,6 @@ function signalCase(entry) {
     hint: hintOf(tree),
     label: fab.props['aria-label'],
     title: fab.props.title,
-    wash: washOf(tree),
     recent: rowsOf(readGroups(tree), 'recent'),
   };
 }
@@ -1455,7 +1436,6 @@ const SIGNALS = [
     dot: false,
     hint: '2 pending, 2 running',
     label: 'title, 2 pending, 1 waiting, 1 unread, 2 running',
-    wash: { on: true, hidden: true },
   },
   {
     what: 'a finished session takes the count once nothing waits',
@@ -1465,7 +1445,6 @@ const SIGNALS = [
     dot: false,
     hint: '1 pending',
     label: 'title, 1 pending, 1 unread',
-    wash: { on: false, hidden: true },
   },
   {
     what: 'turns in flight alone leave nothing to count, so the corner stays bare',
@@ -1475,7 +1454,6 @@ const SIGNALS = [
     dot: false,
     hint: 'none, 3 running',
     label: 'title, 3 running',
-    wash: { on: true, hidden: true },
   },
   {
     what: 'nothing pending, running or filed leaves no count and no mark at all',
@@ -1485,7 +1463,6 @@ const SIGNALS = [
     dot: false,
     hint: 'none',
     label: 'title',
-    wash: { on: false, hidden: true },
   },
   {
     what: 'the number is capped where it is drawn and where it is spoken',
@@ -1495,7 +1472,6 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 99+ unread',
-    wash: { on: false, hidden: true },
   },
   {
     what: 'the cap starts one past ninety-nine',
@@ -1505,7 +1481,6 @@ const SIGNALS = [
     dot: false,
     hint: '99 pending',
     label: 'title, 99 pending, 99 unread',
-    wash: { on: false, hidden: true },
   },
   {
     what: 'a group stays under the cap while the two of them together are capped',
@@ -1515,7 +1490,6 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 60 waiting, 60 unread',
-    wash: { on: false, hidden: true },
   },
   {
     what: 'the recent list never joins a capped number, however many quiet Sessions it holds',
@@ -1529,7 +1503,6 @@ const SIGNALS = [
     dot: false,
     hint: '99+ pending',
     label: 'title, 99+ pending, 99+ unread',
-    wash: { on: false, hidden: true },
     // Ten is the panel's ceiling and every one of them is an unread row, so the
     // recent list is what gives way. That it holds sixty rows is a separate fact,
     // and the one this case is named for.
@@ -1547,10 +1520,6 @@ for (const entry of SIGNALS) {
   if (entry.recent !== undefined) {
     eq(said.recent, entry.recent, entry.what + ' — the recent rows');
   }
-  // The wash is not part of the sentence: it is the material saying the one thing
-  // neither the number nor the dot can. These cases run with the card open, so it
-  // is also where "opening the panel does not quiet the button" is held.
-  eq(said.wash, entry.wash, entry.what + ' — the running wash');
 }
 
 // The corner holds one mark and never two: with no number to draw it stays bare,
@@ -1643,7 +1612,9 @@ eq(rememberedIn(edge), ['a'], 'and entering the remembered Session leaves it rem
 //
 // The number is a backlog. A way back to a Session that has stopped asking is not
 // a backlog, and the pin set's bare dot went with the pin set: with nothing counted
-// and nothing running the corner is simply empty, however full the recent list is.
+// the corner is simply empty, however full the recent list is and whatever is
+// running behind it. One of those Sessions is running in the case below, which is
+// where the absence of a second mark — and of the turning disc altogether — is held.
 // ---------------------------------------------------------------------------
 
 const markBooth = booth(plugin, 'the corner mark', seedRecent(['p', 'q']));
@@ -1657,7 +1628,7 @@ const markRoot = dockRoot(markBooth.dock, markLive);
 let markTree = openedTree(markRoot);
 eq(badgeOf(markTree), null, 'a recent list on its own puts no number in the corner');
 eq(dotNode(markTree), null, 'and draws no mark there either: the corner is for what is owed');
-eq(washOf(markTree).on, true, 'the material still carries the one turn in flight');
+eq(washOf(markTree), null, 'nor does the material carry the turn in flight any more: nothing up there moves');
 eq(fabOf(markTree).props['aria-label'], 'title, 1 running', 'and the name reports running, leaving the recent list out of the sentence');
 eq(rowsOf(readGroups(markTree), 'recent'), ['p:idle', 'q:idle'], 'while the panel does draw them, under their own heading');
 

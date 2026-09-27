@@ -24,18 +24,13 @@
  * A turn in flight is the one attention state with no visual channel while the
  * panel is closed. It is the tail of the count's own order rather than one of the
  * counted types — it asks nothing of the user — and the corner holds a number and
- * nothing else, so nothing up there can say it either. The button's own material
- * says it instead: a wash inside the disc that turns slowly for as long as any
- * Session is running. It is deliberately ambient rather than a second alarm: the
- * accessible name already reports the running rows in words, and what a glance at
- * a closed panel gets is the material being alive.
- *
- * That wash wears the system accent, which makes it the one activity signal in
- * this app that carries a hue — every row spinner, and the running mark in this
- * panel, are neutral. The trade is deliberate. On an opaque white disc a neutral
- * wash can only be a smudge, and running is the state with no other visual
- * channel at all; the cost is that a colour this app otherwise spends on the
- * user's own side of the conversation now also means "something is in flight".
+ * nothing else, so nothing up there says it. The button draws no state of its own
+ * either, and that is the decision rather than an omission: a wash that turned
+ * inside the disc for as long as any Session was running spent motion on a state
+ * that asks nothing, and made the one control that is always on screen the one
+ * thing on screen that never settled. Running is reported in words — the button's
+ * own name, and the panel's running group as soon as the card opens — and the
+ * corner keeps its one figure for what is actually owed.
  *
  * Layout notes: the overlay layer is `position:absolute; inset:0` with
  * `pointer-events:none`, and each direct occupant re-enables pointer events.
@@ -112,22 +107,6 @@ window.__ModuleLoader__.load({
 .dshSessionInbox_fab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dshSessionInbox_fabOpen { --dsw-elevation-stroke-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .dshSessionInbox_fabDragging { cursor: grabbing; }
-/* The running channel: a wash inside the disc, under everything the button draws
-   on top of itself. It is always mounted and faded rather than mounted and
-   unmounted, so the slow turn is one continuous thing that never restarts at an
-   arbitrary moment; the class the script adds is what says a turn is in flight.
-   Its ink is the system's accent rather than the neutral the row spinners use,
-   because the disc is opaque white in the light scheme and a neutral wash on
-   white can only be a smudge. z-index -1 puts it above the button's own fill and
-   below the glyph: that depends on the button being a stacking context, which
-   its own z-index 3 is what makes it.
-   No corner-shape here, unlike the count: the wash has to
-   be the button's own shape, and the button takes the app's superellipse. Pinning
-   this to a circle would leave the rotating lobes stopping short of the disc
-   along its diagonals. */
-.dshSessionInbox_wash { position: absolute; inset: 0; z-index: -1; border-radius: 100px; pointer-events: none; color: color-mix(in srgb, var(--dsw-alias-brand-primary-new-colorprimary-new-color) 16%, transparent); background-image: conic-gradient(from 0deg, transparent 0deg, currentColor 90deg, transparent 180deg, currentColor 270deg, transparent 360deg); opacity: 0; transition: opacity 240ms ease; animation: dshSessionInboxWash 6s linear infinite; }
-.dshSessionInbox_washOn { opacity: 1; }
-@keyframes dshSessionInboxWash { to { transform: rotate(360deg); } }
 /* The count wears the type it counts: amber while something waits on the user,
    green once a turn finished. It is the same vocabulary the panel's row marks
    speak, so the colour of the count and the colour of the row it is counting are
@@ -198,11 +177,6 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce) {
   .dshSessionInbox_spinnerMotion { animation: none; }
   .dshSessionInbox_spinnerArc { animation: none; stroke-dasharray: 18 150; stroke-dashoffset: -3; }
-  /* The wash keeps its shape and loses its turn. Frozen at the gradient's own
-     origin it is two lobes sitting level, which still reads as a tint on the
-     material; the fade that brings it in is left alone, because a 240ms opacity
-     change is not motion the eye has to track. */
-  .dshSessionInbox_wash { animation: none; }
 }
 /* The platform's ongoing state is its only non-dot: it draws a 14px ring where the
    solid states draw a 10px dot. The slot carries that difference, not the artwork,
@@ -625,18 +599,16 @@ window.__ModuleLoader__.load({
      * The number is the backlog — what the user still has to answer or read. Two
      * things stay outside it on purpose: a turn in flight asks nothing of them, and
      * the recent list is a way back rather than something owed. The first is still
-     * reported after the number; the second is reported by nothing at all, since no
-     * figure up there should sound an alarm about a Session that has gone quiet. One
-     * cap covers every figure, so the number drawn on the button and the number
-     * spoken with it are the same scale.
+     * reported after the number, in words; the second is reported by nothing at all,
+     * since no figure up there should sound an alarm about a Session that has gone
+     * quiet. One cap covers every figure, so the number drawn on the button and the
+     * number spoken with it are the same scale.
      * @param groups - the four groups `buildGroups` returns.
      * @param t - the bound dictionary of this seat's namespace.
      * @returns `state`, the type the count wears, or null when nothing is counted
      *   and there is no count at all; `count`, the figure it draws, null on that
-     *   same condition; `inFlight`, whether any Session is running at all, which is
-     *   the button's own material signal rather than anything the corner says;
-     *   `hint`, the panel's own head line; and `sentence`, the words the button is
-     *   named with, or null when there is nothing at all to report.
+     *   same condition; `hint`, the panel's own head line; and `sentence`, the words
+     *   the button is named with, or null when there is nothing at all to report.
      */
     function countSentence(groups, t) {
       const stated = TYPE_ORDER.map(([group, state, role]) => ({
@@ -661,10 +633,6 @@ window.__ModuleLoader__.load({
       return {
         state: owed ? dominant.state : null,
         count: owed ? count : null,
-        // Read here rather than re-derived from the groups at the render site:
-        // this function is where a row's role is decided, and a second reading of
-        // it is how the button's material and the panel's groups drift apart.
-        inFlight: tail !== undefined && tail.size > 0,
         // The panel's head stops at the running tail: the group headings right
         // below it already count every other type.
         hint: tail === undefined || tail.size === 0 ? head : head + ', ' + describe(tail),
@@ -1504,21 +1472,15 @@ window.__ModuleLoader__.load({
             else openInbox();
           };
 
+          // The button draws the tray and, in the corner, one number — nothing
+          // else, and nothing that moves: see the note at the top of this file for
+          // why a turn in flight is not drawn here.
           const fabChildren = [
-            // Always mounted, so the turn it carries is one continuous rotation
-            // rather than a shape that restarts whenever a Session starts
-            // running; the class is what fades it in and out.
-            React.createElement('span', {
-              key: 'wash',
-              className: 'dshSessionInbox_wash' + (said.inFlight === true ? ' dshSessionInbox_washOn' : ''),
-              'aria-hidden': 'true',
-            }),
             React.createElement(TrayGlyph, { key: 'glyph', size: 20 }),
           ];
           // One corner, one mark, and only ever a number: the recent list is not
-          // something owed, so with nothing counted the corner is simply empty. The
-          // running wash is the one thing up here that can say something without a
-          // figure, and it is the button's own material rather than a mark.
+          // something owed and a turn in flight is not either, so with nothing
+          // counted the corner is simply empty.
           if (said.state !== null) {
             fabChildren.push(React.createElement('span', {
               key: 'count',
