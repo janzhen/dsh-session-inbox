@@ -288,6 +288,20 @@ function useStorage(storage) {
   define('localStorage', storage);
 }
 
+const harnessNotifications = [];
+class FakeNotification {
+  constructor(title, options) {
+    this.title = title;
+    this.options = options;
+    this.closed = false;
+    this.onclick = null;
+    harnessNotifications.push(this);
+  }
+  static permission = 'granted';
+  static requestPermission() { return Promise.resolve('granted'); }
+  close() { this.closed = true; }
+}
+
 /** Load the real bundle once; every `apply` below runs against these fakes. */
 function loadPlugin(options) {
   const listeners = [];
@@ -306,6 +320,7 @@ function loadPlugin(options) {
   };
   define('window', window);
   define('document', documentStub);
+  define('Notification', FakeNotification);
   useStorage(createStorage());
   let captured;
   window.__ModuleLoader__.load = (definition) => { captured = definition; };
@@ -1605,6 +1620,161 @@ eq(rememberedIn(edge), ['a'], 'another Session taking the main view clears nothi
 edgeLive.sessions = snapshot([session('a'), session('b', { retainedBy: { mainView: 1 } })]);
 edgeRoot.flush();
 eq(rememberedIn(edge), ['a'], 'and entering the remembered Session leaves it remembered');
+
+// ---------------------------------------------------------------------------
+// 5b. Opening a Session in the inbox promotes it to the front of recent
+// ---------------------------------------------------------------------------
+
+const promoBooth = booth(plugin, 'opening a Session promotes it to the front', seedRecent(['first', 'second', 'third']));
+const promoLive = {
+  sessions: snapshot([
+    session('first'),
+    session('second'),
+    session('third'),
+    session('runner'),
+  ]),
+  status: statuses({ runner: { running: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const promoRoot = dockRoot(promoBooth.dock, promoLive);
+promoRoot.flush();
+
+eq(rememberedIn(promoBooth), ['runner', 'first', 'second', 'third'], 'runner was noticed on boot and placed at front');
+
+// 1. Opening a recent row moves it to index 0:
+const rowThird = rowElement(openedTree(promoRoot), 'third');
+ok(rowThird !== undefined, 'session third is rendered');
+rowThird.props.onOpen('third');
+promoRoot.flush();
+eq(promoBooth.record.opened, ['third'], 'opening session third calls openSession');
+eq(rememberedIn(promoBooth), ['third', 'runner', 'first', 'second'], 'opening session third promotes it to index 0 in memory');
+eq(rowsOf(readGroups(openedTree(promoRoot)), 'recent'), ['third:idle', 'first:idle', 'second:idle'], 'and third draws first in the recent group');
+
+// 2. Opening a running row puts it at index 0 of memory:
+const rowRunner = rowElement(openedTree(promoRoot), 'runner');
+ok(rowRunner !== undefined, 'session runner is rendered in running group');
+rowRunner.props.onOpen('runner');
+promoRoot.flush();
+eq(rememberedIn(promoBooth), ['runner', 'third', 'first', 'second'], 'opening running session promotes it to index 0');
+
+// 3. Opening a session that was previously cleared un-clears it and puts it at index 0:
+const clearTestBooth = booth(plugin, 'opening a cleared session restores it', seedRecent(['x', 'y']));
+const clearTestLive = {
+  sessions: snapshot([session('x'), session('y'), session('z')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+};
+const clearTestRoot = dockRoot(clearTestBooth.dock, clearTestLive);
+clearTestRoot.flush();
+const clearTreeNow = () => openedTree(clearTestRoot);
+const clearButton = (id) => {
+  const row = rowElement(clearTreeNow(), id);
+  if (row === undefined) return undefined;
+  const children = createRoot(row.type, row.props).render().props.children;
+  return children.find((node) => node.props !== undefined && node.props.className === 'dshSessionInbox_clear');
+};
+clearButton('y').props.onClick();
+clearTestRoot.flush();
+eq(rememberedIn(clearTestBooth), ['x'], 'session y was cleared from memory');
+// y starts running and renders in the running group
+clearTestLive.status = statuses({ y: { running: true } });
+clearTestRoot.flush();
+const rowY = rowElement(clearTreeNow(), 'y');
+ok(rowY !== undefined, 'y is now rendered in running group');
+rowY.props.onOpen('y');
+clearTestRoot.flush();
+eq(rememberedIn(clearTestBooth), ['y', 'x'], 'opening cleared session y restores it to index 0 of memory');
+
+// 4. Capacity and forgiveness: opening beyond RECENT_LIMIT keeps running sessions
+const capTestBooth = booth(plugin, 'opening under capacity limit protects running sessions', seedRecent([
+  's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'
+]));
+const capTestLive = {
+  sessions: snapshot([
+    session('s1'), session('s2'), session('s3'), session('s4'), session('s5'),
+    session('s6'), session('s7'), session('s8'), session('s9'), session('s10'),
+    session('newbie'),
+  ]),
+  status: statuses({ s10: { running: true }, newbie: { completionUnread: true } }),
+  workspaces: workspaceSnapshot([]),
+};
+const capTestRoot = dockRoot(capTestBooth.dock, capTestLive);
+capTestRoot.flush();
+const rowNewbie = rowElement(openedTree(capTestRoot), 'newbie');
+ok(rowNewbie !== undefined, 'newbie is rendered as unread row');
+rowNewbie.props.onOpen('newbie');
+capTestRoot.flush();
+const capTestRemembered = rememberedIn(capTestBooth);
+eq(capTestRemembered.length, 10, 'memory length does not exceed 10');
+eq(capTestRemembered[0], 'newbie', 'newbie is at index 0');
+ok(capTestRemembered.includes('s10'), 'running session s10 is protected and not evicted');
+ok(!capTestRemembered.includes('s9'), 'oldest quiet session s9 was evicted instead');
+
+// 5. Opening waiting and unread rows promotes them, while external navigation does not:
+const actBooth = booth(plugin, 'opening waiting and unread rows promotes them', seedRecent(['r1', 'r2']));
+const actLive = {
+  sessions: snapshot([
+    session('r1'), session('r2'), session('w1'), session('u1')
+  ]),
+  status: statuses({
+    w1: { pendingInteraction: { kind: 'approval', toolName: 'test', reason: 'ok' } },
+    u1: { completionUnread: true },
+  }),
+  workspaces: workspaceSnapshot([]),
+};
+const actRoot = dockRoot(actBooth.dock, actLive);
+actRoot.flush();
+// Click unread row u1:
+const rowU1 = rowElement(openedTree(actRoot), 'u1');
+ok(rowU1 !== undefined, 'unread row u1 is rendered');
+rowU1.props.onOpen('u1');
+actRoot.flush();
+eq(rememberedIn(actBooth)[0], 'u1', 'opening unread row u1 promotes it to index 0');
+
+// Click waiting row w1:
+const rowW1 = rowElement(openedTree(actRoot), 'w1');
+ok(rowW1 !== undefined, 'waiting row w1 is rendered');
+rowW1.props.onOpen('w1');
+actRoot.flush();
+eq(rememberedIn(actBooth)[0], 'w1', 'opening waiting row w1 promotes it to index 0');
+
+// External navigation (changing mainView without plugin interaction) does not affect order:
+actLive.sessions = snapshot([
+  session('r1'), session('r2', { retainedBy: { mainView: 1 } }), session('w1'), session('u1')
+]);
+actRoot.flush();
+eq(rememberedIn(actBooth)[0], 'w1', 'external mainView change leaves w1 at index 0');
+
+// 6. Desktop notification click promotes session:
+const noteBooth = booth(plugin, 'desktop notification click promotes session', seedRecent(['n1', 'n2']));
+harnessNotifications.length = 0;
+const noteLive = {
+  sessions: snapshot([session('n1'), session('n2')]),
+  status: statuses({}),
+  workspaces: workspaceSnapshot([]),
+};
+const noteRoot = dockRoot(noteBooth.dock, noteLive);
+noteRoot.flush();
+// Introduce n3 with pending interaction on subsequent update so primed announcement fires
+noteLive.sessions = snapshot([session('n1'), session('n2'), session('n3')]);
+noteLive.status = statuses({ n3: { pendingInteraction: { kind: 'approval', toolName: 'bash', reason: 'run' } } });
+noteRoot.flush();
+ok(harnessNotifications.length > 0, 'a desktop notification was posted for n3');
+const n3Note = harnessNotifications[harnessNotifications.length - 1];
+
+// Introduce n4 which takes index 0 ahead of n3
+noteLive.sessions = snapshot([session('n1'), session('n2'), session('n3'), session('n4')]);
+noteLive.status = statuses({
+  n3: { pendingInteraction: { kind: 'approval', toolName: 'bash', reason: 'run' } },
+  n4: { pendingInteraction: { kind: 'approval', toolName: 'bash', reason: 'run' } },
+});
+noteRoot.flush();
+eq(rememberedIn(noteBooth)[0], 'n4', 'n4 is currently at index 0');
+
+// Now user clicks n3's notification
+n3Note.onclick();
+noteRoot.flush();
+eq(rememberedIn(noteBooth)[0], 'n3', 'clicking desktop notification for n3 promoted n3 back to index 0');
 
 // ---------------------------------------------------------------------------
 // 6. The corner: one mark, and the recent list is not one of the things that puts

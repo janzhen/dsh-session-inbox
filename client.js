@@ -756,12 +756,22 @@ window.__ModuleLoader__.load({
         if (seen !== true) live.push(id);
       }
       if (live.length > 0) {
-        const bumped = new Set(live);
-        const rest = next.filter((id) => bumped.has(id) !== true);
-        next = live.concat(rest);
-        if (next.length > RECENT_LIMIT) next = forgive(rest, groups, live, known);
+        next = promoteRecent(next, live, groups, known);
       }
       return next;
+    }
+
+    /**
+     * Promote sessions to the front of the remembered list, applying
+     * forgiveness when the result exceeds RECENT_LIMIT.
+     */
+    function promoteRecent(current, added, groups, known) {
+      const live = Array.isArray(added) ? added : [added];
+      if (live.length === 0) return current;
+      const bumped = new Set(live);
+      const rest = current.filter((id) => bumped.has(id) !== true);
+      const next = live.concat(rest);
+      return next.length > RECENT_LIMIT ? forgive(rest, groups, live, known) : next;
     }
 
     /**
@@ -969,6 +979,10 @@ window.__ModuleLoader__.load({
          */
         let recentState = null;
         /**
+         * Trigger a re-render from outside React when memory changes out of turn.
+         */
+        let requestRender = () => {};
+        /**
          * What the document currently holds, in a box.
          *
          * A box rather than a plain variable because `forgetRecent` is called from a
@@ -1025,12 +1039,26 @@ window.__ModuleLoader__.load({
         };
 
         /**
-         * Open one Session in the main view. Nothing here touches the recent list:
-         * opening a Session is navigation, not a notice, so it says nothing about
-         * where that Session sits in the memory — and it cannot, since a Session
-         * being opened is usually a Session already in a live group.
+         * Open one Session in the main view and promote it to the front of recent memory.
+         * Opening a Session from within the plugin (via card row or notification) acts as
+         * an MRU touch: if it was previously cleared, it is restored; if the list overflows
+         * RECENT_LIMIT, running sessions are protected and quiet ones are forgiven.
          */
         const openSession = (sessionId) => {
+          const id = String(sessionId);
+          clearedRecent.delete(id);
+          const current = recentState !== null ? recentState.stored : recentLoaded;
+          const liveGroups = recentState !== null ? recentState.groups : new Map();
+          const known = recentState !== null ? recentState.known : undefined;
+          const next = promoteRecent(current, id, liveGroups, known);
+          recentLoaded = next;
+          if (recentState !== null) {
+            recentState.stored = next;
+          }
+          recentSaved.current = next;
+          saveRecent(next);
+          requestRender();
+
           const uiWorkspace = ctx.get('uiWorkspace');
           if (uiWorkspace !== undefined && uiWorkspace !== null) uiWorkspace.openSession(sessionId);
         };
@@ -1265,6 +1293,12 @@ window.__ModuleLoader__.load({
           const setDragging = draggingPair[1];
           const tickPair = React.useState(0);
           const setTick = tickPair[1];
+          requestRender = () => {
+            setTick((value) => value + 1);
+          };
+          React.useEffect(() => () => {
+            requestRender = () => {};
+          }, []);
           React.useEffect(() => ctx.interval(() => {
             setTick((value) => value + 1);
           }, 60000), []);
@@ -1283,7 +1317,7 @@ window.__ModuleLoader__.load({
           // The seed is spent on the moment that read it: from here on the dock's own
           // memory is the answer, so nothing can consult an older one.
           recentLoaded = [];
-          recentState = { stored: remembered, groups: claimed.groups };
+          recentState = { stored: remembered, groups: claimed.groups, known: live.byId };
           // `full` is every row this moment produced; `drawn` is the ten of them the
           // card has room for. Everything that reasons about the Sessions themselves
           // reads `full` — the count, the head line, the announce effect — because the
