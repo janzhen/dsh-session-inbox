@@ -261,7 +261,6 @@ function createDocument() {
     head,
     // The layout viewport: the placement pass reads it, and a test resizes it.
     documentElement: { clientWidth: 1280, clientHeight: 800 },
-    hasFocus: () => false,
     createElement(tag) {
       return {
         tag,

@@ -358,16 +358,6 @@ window.__ModuleLoader__.load({
       return typeof value === 'function' ? value : undefined;
     }
 
-    /** Whether this page is the focused window, i.e. whether the user is looking at it. */
-    function pageHasFocus() {
-      try {
-        if (typeof document === 'undefined' || typeof document.hasFocus !== 'function') return false;
-        return document.hasFocus() === true;
-      } catch (error) {
-        return false;
-      }
-    }
-
     /**
      * Whether the OS is in dark mode. Unknown counts as light: a dark mark on a
      * light notification is the safer wrong guess.
@@ -1345,12 +1335,8 @@ window.__ModuleLoader__.load({
 
           /**
            * Announce newly arrived attention items. The first pass only seeds what
-           * is already pending, so a reload never replays history. Something is
-           * suppressed only while the user is actually looking at it: the page must
-           * hold focus, and the row must be the session on screen or behind the open
-           * popover. An unfocused window still gets notified about its own session —
-           * including when another browser window is the focused one, which no web
-           * API can tell apart from another application being focused.
+           * is already pending, so a reload never replays history; from then on every
+           * arrival is announced, whether or not the user is looking at the page.
            */
           React.useEffect(() => {
             const current = new Map();
@@ -1366,21 +1352,18 @@ window.__ModuleLoader__.load({
             // back on would be announced a second time for the same request.
             collect(full.waiting, 'wait');
             collect(full.unread, 'unread');
-            const watching = pageHasFocus();
             current.forEach((row, key) => {
               if (notice.seen.has(key) === true) return;
               notice.seen.add(key);
               if (notice.primed !== true) return;
-              if (watching === true && row.main === true) return;
-              if (watching === true && open === true) return;
               notifySession(row);
             });
             /**
              * The exit from the list's own running group is the completion edge. The
              * runtime never marks the main-view session completion-unread (it is "the
              * one already on screen"), so that session leaves `running` and lands in no
-             * group at all — which is exactly the case a background window needs to
-             * hear about. Anything the list still tracks is skipped here, so a session
+             * group at all — which is exactly the case the loop above cannot see.
+             * Anything the list still tracks is skipped here, so a session
              * that finishes into `unread`, or stops in order to ask a question, is
              * announced once, by the loop above.
              */
@@ -1388,7 +1371,7 @@ window.__ModuleLoader__.load({
             for (let i = 0; i < full.running.length; i += 1) {
               runningNow.add(String(full.running[i].id));
             }
-            if (notice.primed === true && watching === false) {
+            if (notice.primed === true) {
               notice.running.forEach((id) => {
                 if (runningNow.has(id) === true) return;
                 if (current.has(id + '|wait') === true) return;
