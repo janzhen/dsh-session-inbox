@@ -18,7 +18,8 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
-    "icon.svg"
+    "icon.svg",
+    "docs"
   ],
   "dsh": {
     "bundle": {
